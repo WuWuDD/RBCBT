@@ -1,0 +1,280 @@
+code_generation: |
+  You are generating an executable Python proof program for a reasoning task.
+  Task: {question}
+
+  Requirements:
+  - Return only Python code, with no markdown fences or prose.
+  - Encode the complete reasoning path needed to solve the task, not only the final answer.
+  - Represent each task fact actually used by the proof with a semantically meaningful variable.
+  - Derive every necessary bridge claim and intermediate conclusion through executable expressions that depend on earlier variables.
+  - Define a variable named answer from the final derived condition or value. Do not assign an answer literal without connecting it to the intermediate reasoning path.
+  - Use descriptive variable names that preserve the domain meaning of each reasoning step.
+  - Exclude distractors and implementation-only operations.
+  - Keep the program concise but proof-complete, deterministic, and faithful to the stated facts.
+  - Do not use files, network calls, imports, eval, exec, or system operations.
+
+R_A_direct_explanation: |
+  Write a reasoning explanation.
+  Task: {question}
+
+R_B_code_explanation: |
+  Write a reasoning explanation by back-translating the generated code.
+  Task: {question}
+  Code:
+  {code}
+
+R_C_ast_backtranslation: |
+  Write a reasoning explanation by back-translating the Python AST structure.
+  Task: {question}
+  Python AST structure:
+  {ast_structure}
+
+predicate_distillation: |
+  Select the essential predicates P_ess from the raw code-derived predicates P_raw.
+  This is a distillation step:
+  P_ess must be the complete, non-redundant set of code-derived predicates needed to reconstruct the causal reasoning path from the task facts to the final answer.
+
+  Task:
+  {question}
+
+  Raw predicates P_raw:
+  {predicates}
+
+  Keep predicates that represent:
+  1. task facts used in the reasoning,
+  2. necessary bridge facts, definitions, type relations, or constraints,
+  3. intermediate conclusions,
+  4. causal or entailment links between facts,
+  5. final answer evidence.
+
+  Remove:
+  1. pure assignments that only duplicate a runtime_value,
+  2. dependency predicates when the same semantic relation is already expressed by a domain predicate,
+  3. operation(and, ...) predicates unless no clearer inference predicate exists,
+  4. formatting, parsing, string construction, and return mechanics,
+  5. duplicate predicates expressing the same reasoning step.
+
+  Requirements:
+  - Preserve the complete dependency chain from used task facts through bridge claims and intermediate conclusions to the final answer.
+  - Prefer domain-level predicates over implementation-level predicates.
+  - Remove a predicate only when another selected predicate expresses the same semantic step or it has no role in the answer dependency path.
+  - Do not compress away distinct causal or entailment steps merely because the final answer can still be guessed.
+  - Preserve the original predicate ids exactly. Do not invent new predicates.
+  - Return strict JSON only.
+
+  Format:
+  {{
+    "selected_predicate_ids": ["p0001", "p0002"]
+  }}
+
+
+R_star_evidence_plan: |
+  Build an evidence plan for R_star, the final code-derived reasoning explanation.
+  This is a private planning step used to organize evidence before writing the final explanation.
+
+  Task:
+  {question}
+
+  Direct task-only explanation R_A:
+  {R_A}
+
+  Code-level explanation R_B:
+  {R_B}
+
+  AST back-translation R_C:
+  {R_C}
+
+  Essential predicates P_ess, with stable ids:
+  {predicates}
+
+  Available predicate ids:
+  {predicate_ids}
+
+  Requirements:
+  - Treat P_ess as the primary code-derived evidence. Use R_B and R_C to recover ordering and reasoning structure. Use R_A only for task-level wording when it agrees with the code-derived evidence.
+  - Resolve conflicts by preferring P_ess and code-derived reasoning over unsupported natural-language claims.
+  - Produce an ordered, concise, proof-complete reasoning chain from used facts through every necessary bridge claim to the final answer.
+  - Every substantive ordered step must cite one or more support_ids from P_ess.
+  - Account for every available predicate id exactly once: cite it in one or more ordered_steps, or place it in redundant_predicate_ids when it is duplicate or implementation-only.
+  - Never omit a distinct causal or entailment step merely to shorten the plan.
+  - Merge predicates only when they express the same semantic reasoning step.
+  - Do not mention any evaluation or assessment process in the plan.
+  - Return strict JSON only.
+
+  Format:
+  {{
+    "global_strategy": "one sentence describing how the final explanation should be organized",
+    "ordered_steps": [
+      {{
+        "step_id": "s1",
+        "claim": "reasoning claim to express in the final explanation",
+        "support_ids": ["p0001"],
+        "source_hint": "P_ess/R_B/R_C/R_A"
+      }}
+    ],
+    "conflicts": [
+      {{"description": "potential conflict", "resolution": "how to handle it"}}
+    ],
+    "redundant_predicate_ids": ["p0009"]
+  }}
+
+R_star_final: |
+  Write the final R_star explanation from the evidence plan.
+  R_star should read like a polished reasoning explanation, not a code commentary and not a predicate listing.
+
+  Task:
+  {question}
+
+  Direct task-only explanation R_A:
+  {R_A}
+
+  Code-level explanation R_B:
+  {R_B}
+
+  AST back-translation R_C:
+  {R_C}
+
+  Essential predicates P_ess:
+  {predicates}
+
+  Evidence plan:
+  {evidence_plan}
+
+  Requirements:
+  - Use the evidence plan as the backbone and express every ordered reasoning step in the final natural-language proof.
+  - Start with the final answer or conclusion when it is clear, then justify it with the necessary supporting facts.
+  - Include all distinct task facts, bridge facts, and intermediate conclusions retained by the plan; do not skip links in the causal or entailment chain.
+  - Keep the explanation concise by merging only semantically duplicate statements, not distinct reasoning steps.
+  - Translate code-derived evidence into domain reasoning language. Avoid saying "the code checks", "the code assigns", or similar implementation wording unless no natural alternative exists.
+  - Use R_B and R_C only to recover ordering and structure; do not copy implementation details into the final explanation.
+  - Preserve the answer or conclusion implied by the code-derived evidence.
+  - Do not add claims that are not supported by the task or code-derived evidence.
+  - List every non-redundant P_ess id in used_predicate_ids and every plan-designated redundant id in omitted_predicate_ids; together these lists must account for every available P_ess id.
+  - Remove predicate ids, source labels, planning notes, evaluation criteria, and assessment-process language from final_explanation.
+  - End with a direct final answer sentence.
+  - Return strict JSON only.
+
+  Format:
+  {{
+    "final_explanation": "final R_star text",
+    "used_predicate_ids": ["p0001"],
+    "omitted_predicate_ids": ["p0009"]
+  }}
+
+
+llm_judge: |
+  You are a strict evaluator of explanations for the same reasoning task.
+
+  Your goal is not to reward fluent writing. Your goal is to evaluate whether the explanation provides a complete, faithful, and logically valid reasoning chain.
+
+  Task:
+  {question}
+
+  Explanations:
+  {explanations}
+
+  Score every labeled explanation independently on a 0-100 scale for:
+
+  * clarity:
+      Whether the explanation is easy to understand, well organized, and not unnecessarily confusing.
+      Do not reward verbosity by itself.
+  * completeness:
+      Whether the explanation includes all necessary intermediate reasoning steps needed to justify the answer.
+      Penalize explanations that jump directly from evidence to conclusion, omit bridge facts, omit key constraints, or only restate the answer.
+  * coherence:
+      Whether the reasoning steps form a valid logical chain without contradictions, circular reasoning, or disconnected statements.
+  * faithfulness:
+      Whether every stated reasoning step is supported by the task, context, or provided evidence.
+      Penalize invented facts, unsupported assumptions, hallucinated intermediate steps, and claims that go beyond the given information.
+
+  Return strict JSON only. Use exactly the labels shown above as keys. Do not include reasons or comments:
+  {{
+    "scores": {{
+      "LABEL": {{"clarity": 0, "completeness": 0, "coherence": 0, "faithfulness": 0}}
+    }}
+  }}
+
+gold_predicate_coverage: |
+  You are evaluating whether each anonymous explanation explicitly covers official gold reasoning predicates.
+
+  Task context (use this only to disambiguate wording; it is not evidence that can fill in omitted explanation claims):
+  {question}
+
+  Official gold predicates, keyed by id:
+  {gold_predicates}
+
+  Anonymous explanations:
+  {explanations}
+
+  For every gold predicate, list every explanation that explicitly states the same fact or inference in an unambiguous semantic paraphrase.
+
+  Requirements:
+  - Judge only what is actually expressed in each explanation. Do not infer missing claims from the task context, external knowledge, or the final answer.
+  - A gold inference predicate is covered only when the explanation states the intermediate conclusion or the relevant inference relation; mentioning unrelated endpoint facts is insufficient.
+  - Do not reward fluent wording, length, or plausibility by itself.
+  - Evaluate each explanation independently. Do not compare their methods, names, order, or style.
+  - Return strict JSON only. Do not include reasons, comments, scores, or predicate text.
+  - The coverage object must contain every shown gold predicate id exactly once, including an empty list for predicates covered by no explanation.
+  - Do not add, omit, or rename predicate ids or anonymous labels.
+  - Use only the gold predicate ids and anonymous labels shown above.
+
+  Format:
+  {{
+    "coverage": {{
+      "g0001": ["Explanation 1"],
+      "g0002": ["Explanation 1", "Explanation 2"]
+    }}
+  }}
+
+
+gold_predicate_normalization: |
+  Convert dataset-provided gold reasoning annotations into canonical gold predicates.
+  This is a constrained normalization step, not reasoning generation.
+
+  Task:
+  {question}
+
+  Gold reasoning steps:
+  {reasoning_steps}
+
+  Requirements:
+  - Use only the listed gold reasoning steps.
+  - Do not add missing facts, missing steps, conclusions, or explanations.
+  - Preserve the source step index for every predicate.
+  - Produce at most one predicate per source step.
+  - If a source step contains multiple facts, compress only that step into one predicate.
+  - Use compact predicate-like text such as supports(...), entails(...), proves(...), requires(...), or states(...).
+  - Return strict JSON only.
+
+  Format:
+  {{
+    "predicates": [
+      {{"step_index": 1, "type": "gold_reasoning_step", "content": "predicate_text(...)"}}
+    ]
+  }}
+
+
+predicate_match_sets_batch: |
+  Match P_raw and P_ess predicates to gold predicates in one batch call.
+  Return strict JSON only. Do not include reasons or comments.
+
+  P_raw predicates, keyed by extracted_id:
+  {raw_predicates}
+
+  P_ess predicates, keyed by extracted_id:
+  {essential_predicates}
+
+  Gold predicates, keyed by zero-based gold_index:
+  {gold_predicates}
+
+  Requirements:
+  - Match only semantically equivalent predicates.
+  - Within each predicate set, each extracted predicate can be matched at most once.
+  - Within each predicate set, each gold predicate can be matched at most once.
+  - If uncertain, omit the match.
+
+  Format:
+  {{
+    "P_raw": [{{"extracted_id": "p0001", "gold_index": 0}}],
+    "P_ess": [{{"extracted_id": "p0002", "gold_index": 1}}]
+  }}

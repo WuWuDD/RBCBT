@@ -1,0 +1,41 @@
+dataset: entailmentbank
+limit: 10
+experiment: main
+mock_llm: false
+skip_ablation: true
+output_dir: outputs/runsF/5.6luna
+
+execution:
+  timeout_seconds: 3
+
+llm:
+  model: gpt-5.6-luna
+  base_url: https://api.openai.com/v1
+  temperature: 0.0
+  max_tokens: 8192
+  empty_response_retries: 0
+  cache_dir: outputs/cacheF/5.6luna
+
+judge:
+  # Fixed order is used when randomize_order is false. Labels are anonymized before being sent to the LLM judge.
+  explanation_order:
+    - R_star_final
+    - R_A_direct
+    - R_B_code
+    - R_C_ast
+  # When true, explanations are judged in deterministic shuffled orders and scores are averaged.
+  randomize_order: true
+  random_order_repeats: 1
+  random_order_seed: 2026
+
+gold_coverage:
+  # Gold predicates come only from dataset-side gold annotations, including the final answer predicate.
+  # Candidates are anonymized; each repeat has a deterministic shuffled order and predicate coverage uses majority vote.
+  randomize_order: true
+  random_order_repeats: 1
+  random_order_seed: 2026
+  max_tokens: 8192
+  max_retries: 0
+  require_all_passes: true
+  bootstrap_samples: 2000
+  permutation_samples: 5000

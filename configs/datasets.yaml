@@ -1,0 +1,16 @@
+entailmentbank:
+  path: data/raw/entailmentbank.jsonl
+proofwriter:
+  path: data/raw/proofwriter.jsonl
+prontoqa:
+  path: data/raw/prontoqa.jsonl
+proofwriter_hard:
+  path: data/raw/proofwriter_hard.jsonl
+prontoqa_hard:
+  path: data/raw/prontoqa_hard.jsonl
+pfolio:
+  path: data/raw/pfolio.jsonl
+meqa:
+  path: data/raw/meqa.jsonl
+entailmentbank_hard:
+  path: data/raw/entailmentbank_hard.jsonl
