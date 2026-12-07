@@ -33,6 +33,7 @@ def evaluate_predicate_sets(
     gold_predicates: list[dict[str, Any]],
     llm: LLMClient | None = None,
     prompts: PromptLibrary | None = None,
+    question: str = "",
 ) -> dict[str, Any]:
     exact = {
         "P_raw": _exact_matches(raw_predicates, gold_predicates),
@@ -40,8 +41,10 @@ def evaluate_predicate_sets(
     }
     predicate_sets = {"P_raw": raw_predicates, "P_ess": essential_predicates}
     if gold_predicates and llm and prompts and not llm.mock:
-        llm_matches = _batch_llm_matches_for_sets(predicate_sets, gold_predicates, llm, prompts)
-        mode = "exact+batch_llm"
+        llm_matches = _batch_llm_matches_for_sets(
+            predicate_sets, gold_predicates, llm, prompts, question
+        )
+        mode = "exact+batch_llm_many_to_many"
     else:
         llm_matches = {"P_raw": [], "P_ess": []}
         mode = "exact"
@@ -61,9 +64,11 @@ def _batch_llm_matches_for_sets(
     gold_predicates: list[dict[str, Any]],
     llm: LLMClient,
     prompts: PromptLibrary,
+    question: str,
 ) -> dict[str, list[dict[str, Any]]]:
     prompt = prompts.format(
         "predicate_match_sets_batch",
+        question=question,
         raw_predicates=_format_extracted(predicate_sets.get("P_raw", [])),
         essential_predicates=_format_extracted(predicate_sets.get("P_ess", [])),
         gold_predicates=_format_gold(gold_predicates),
@@ -112,33 +117,23 @@ def _score_matches(
 
 def _exact_matches(extracted: list[Predicate], gold_predicates: list[dict[str, Any]]) -> list[dict[str, Any]]:
     matches: list[dict[str, Any]] = []
-    used_extracted: set[str] = set()
-    used_gold: set[int] = set()
     for gold_index, gold in enumerate(gold_predicates):
-        if gold_index in used_gold:
-            continue
         for pred in extracted:
-            if pred.id in used_extracted:
-                continue
             if exact_predicate_match(pred, gold):
-                used_extracted.add(pred.id)
-                used_gold.add(gold_index)
                 matches.append(_match_record(pred, gold_index, gold, "exact"))
-                break
     return matches
 
 
 def _merge_unique_matches(matches: list[dict[str, Any]]) -> list[dict[str, Any]]:
     merged: list[dict[str, Any]] = []
-    used_extracted: set[str] = set()
-    used_gold: set[int] = set()
+    used_pairs: set[tuple[str, int]] = set()
     for match in matches:
         extracted_id = str(match.get("extracted_id", ""))
         gold_index = int(match.get("gold_index", -1))
-        if extracted_id in used_extracted or gold_index in used_gold:
+        pair = (extracted_id, gold_index)
+        if pair in used_pairs:
             continue
-        used_extracted.add(extracted_id)
-        used_gold.add(gold_index)
+        used_pairs.add(pair)
         merged.append(match)
     return merged
 

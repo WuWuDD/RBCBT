@@ -21,16 +21,49 @@ class ExplanationJudge:
         self.prompts = prompts
         self.config = config or {}
 
-    def score_explanations(self, question: str, explanations: dict[str, str]) -> dict[str, Any]:
+    def score_explanations(
+        self,
+        question: str,
+        explanations: dict[str, str],
+        reference_answer: Any = "",
+        reference_reasoning: Any = "",
+    ) -> dict[str, Any]:
         ordered = self._ordered_explanations(explanations)
         if self._randomize_order_enabled() and len(ordered) > 1:
-            return self._score_random_order_average(question, ordered)
-        return self._score_explanations_once(question, ordered, order_mode="fixed", judge_passes=1)
+            return self._score_random_order_average(
+                question, ordered, reference_answer, reference_reasoning
+            )
+        return self._score_explanations_once(
+            question,
+            ordered,
+            reference_answer,
+            reference_reasoning,
+            order_mode="fixed",
+            judge_passes=1,
+        )
 
-    def score_single(self, question: str, explanation: str, label: str = "candidate") -> dict[str, Any]:
-        return self.score_explanations(question, {label: explanation})[label]
+    def score_single(
+        self,
+        question: str,
+        explanation: str,
+        label: str = "candidate",
+        reference_answer: Any = "",
+        reference_reasoning: Any = "",
+    ) -> dict[str, Any]:
+        return self.score_explanations(
+            question, {label: explanation}, reference_answer, reference_reasoning
+        )[label]
 
-    def evaluate_all(self, question: str, R_A: str, R_B: str, R_C: str, R_star: str) -> dict[str, Any]:
+    def evaluate_all(
+        self,
+        question: str,
+        R_A: str,
+        R_B: str,
+        R_C: str,
+        R_star: str,
+        reference_answer: Any = "",
+        reference_reasoning: Any = "",
+    ) -> dict[str, Any]:
         return self.score_explanations(
             question,
             {
@@ -39,15 +72,32 @@ class ExplanationJudge:
                 "R_C_ast": R_C,
                 "R_star_final": R_star,
             },
+            reference_answer,
+            reference_reasoning,
         )
 
-    def _score_random_order_average(self, question: str, explanations: dict[str, str]) -> dict[str, Any]:
+    def _score_random_order_average(
+        self,
+        question: str,
+        explanations: dict[str, str],
+        reference_answer: Any,
+        reference_reasoning: Any,
+    ) -> dict[str, Any]:
         repeats = max(1, int(self.config.get("random_order_repeats", 4)))
         labels = list(explanations.keys())
         runs = []
         for pass_index in range(repeats):
             shuffled = self._shuffled_explanations(question, explanations, pass_index)
-            runs.append(self._score_explanations_once(question, shuffled, order_mode="randomized_average", judge_passes=repeats))
+            runs.append(
+                self._score_explanations_once(
+                    question,
+                    shuffled,
+                    reference_answer,
+                    reference_reasoning,
+                    order_mode="randomized_average",
+                    judge_passes=repeats,
+                )
+            )
 
         averaged: dict[str, Any] = {}
         for label in labels:
@@ -64,6 +114,8 @@ class ExplanationJudge:
         self,
         question: str,
         explanations: dict[str, str],
+        reference_answer: Any,
+        reference_reasoning: Any,
         order_mode: str,
         judge_passes: int,
     ) -> dict[str, Any]:

@@ -94,6 +94,8 @@ def canonical_gold_predicates(
     normalized_dataset = str(dataset or "").strip().lower()
     if normalized_dataset in {"entailmentbank", "entailmentbank_hard"}:
         units = _canonical_entailmentbank(raw)
+    elif normalized_dataset == "break_drop_hard":
+        units = _canonical_break_drop(raw)
     else:
         units = _canonical_generic(raw)
 
@@ -146,6 +148,36 @@ def _canonical_entailmentbank(raw: list[dict[str, Any]]) -> list[dict[str, Any]]
             final_step is not None and inference["step"] == final_step,
             inference["metadata"],
         )
+    return units
+
+
+def _canonical_break_drop(raw: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Keep ordered QDMR units and use only the explicit DROP answer as final."""
+    ordered = sorted(
+        (
+            item
+            for item in raw
+            if "inference" in str(item.get("type") or item.get("kind") or "").lower()
+        ),
+        key=lambda item: _step_value(dict(item.get("metadata") or {})) or 0,
+    )
+    units: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+    for item in ordered:
+        metadata = dict(item.get("metadata") or {})
+        text = _clean(
+            metadata.get("conclusion_text")
+            or metadata.get("source_text")
+            or item.get("content")
+        )
+        _append_unique_unit(units, seen, "inference", text, False, metadata)
+    for item in raw:
+        item_type = str(item.get("type") or item.get("kind") or "").lower()
+        if "answer" not in item_type:
+            continue
+        metadata = dict(item.get("metadata") or {})
+        text = _clean(metadata.get("answer") or item.get("content") or item.get("text"))
+        _append_unique_unit(units, seen, "answer", text, True, metadata)
     return units
 
 
@@ -204,7 +236,15 @@ def _append_unique_unit(
 ) -> None:
     cleaned = _clean(text)
     key = (kind, _normalize_text(cleaned))
-    if not cleaned or key in seen:
+    if not cleaned:
+        return
+    if key in seen:
+        if is_final_answer:
+            for unit in units:
+                if (unit["kind"], _normalize_text(unit["text"])) == key:
+                    unit["is_final_answer"] = True
+                    unit["metadata"] = metadata
+                    break
         return
     seen.add(key)
     units.append(

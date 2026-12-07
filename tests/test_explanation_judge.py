@@ -2,6 +2,7 @@ import json
 import re
 
 from src.evaluation.explanation_judge import ExplanationJudge
+from src.llm.prompts import PromptLibrary
 
 
 class FakeLLM:
@@ -30,8 +31,12 @@ class FakeLLM:
 
 
 class FakePrompts:
+    def __init__(self) -> None:
+        self.calls = []
+
     def format(self, name: str, **kwargs: str) -> str:
         assert name == "llm_judge"
+        self.calls.append(kwargs)
         return kwargs["explanations"]
 
 
@@ -88,3 +93,38 @@ def test_random_order_average_runs_multiple_anonymous_orders() -> None:
     assert all(item["judge_order_mode"] == "randomized_average" for item in result.values())
     assert all(item["judge_passes"] == 4 for item in result.values())
     assert all(isinstance(item["scores"]["overall"], float) for item in result.values())
+
+
+def test_active_judge_prompt_excludes_reference_material() -> None:
+    llm = FakeLLM()
+    judge = ExplanationJudge(llm, PromptLibrary("configs/prompts.yaml"))
+
+    judge.score_single(
+        "question",
+        "explanation",
+        label="R_star_final",
+        reference_answer="benchmark answer",
+        reference_reasoning=["premise", "bridge", "conclusion"],
+    )
+
+    assert "benchmark answer" not in llm.prompts[0]
+    assert "premise" not in llm.prompts[0]
+    assert "Reference answer:" not in llm.prompts[0]
+
+
+def test_reference_material_is_not_interpolated_into_judge_prompt() -> None:
+    llm = FakeLLM()
+    prompts = FakePrompts()
+    judge = ExplanationJudge(llm, prompts)
+
+    judge.score_single(
+        "question",
+        "explanation",
+        label="R_star_final",
+        reference_answer="benchmark answer",
+        reference_reasoning=["premise", "bridge", "conclusion"],
+    )
+
+    assert "reference_answer" not in prompts.calls[0]
+    assert "reference_reasoning" not in prompts.calls[0]
+    assert "R_star_final" not in prompts.calls[0]["explanations"]

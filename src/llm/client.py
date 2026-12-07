@@ -1,12 +1,19 @@
 import json
+import logging
 import os
+import re
+import socket
 import sys
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any
 
 from src.utils.hashing import stable_hash
+
+
+LOGGER = logging.getLogger(__name__)
 
 
 class EmptyLLMResponseError(RuntimeError):
@@ -23,6 +30,10 @@ class LLMClient:
         mock: bool | None = None,
         default_max_tokens: int = 2048,
         empty_response_retries: int = 2,
+        request_timeout_seconds: float = 60.0,
+        transport_retries: int = 2,
+        retry_backoff_seconds: float = 1.0,
+        reasoning_effort: str | None = None,
         saturation_log_path: str | Path | None = None,
     ) -> None:
         self.api_key = api_key or os.getenv("OPENAI_API_KEY")
@@ -30,6 +41,10 @@ class LLMClient:
         self.model = model or os.getenv("OPENAI_MODEL") or "gpt-4o-mini"
         self.default_max_tokens = max(1, int(default_max_tokens))
         self.empty_response_retries = max(0, int(empty_response_retries))
+        self.request_timeout_seconds = max(1.0, float(request_timeout_seconds))
+        self.transport_retries = max(0, int(transport_retries))
+        self.retry_backoff_seconds = max(0.0, float(retry_backoff_seconds))
+        self.reasoning_effort = str(reasoning_effort).strip() if reasoning_effort else None
         self.saturation_log_path = Path(saturation_log_path) if saturation_log_path else None
         self.request_context: dict[str, str] = {}
         self.cache_dir = Path(cache_dir)
@@ -69,11 +84,22 @@ class LLMClient:
 
     def _request_type(self, prompt: str) -> str:
         lower = prompt.lower()
+        if "task-grounded reasoning specification" in lower:
+            return "code_reasoning_spec"
         if "generating an executable python proof program" in lower:
             return "code_generation"
-        if "select the essential predicates" in lower:
+        if "set-level evaluator for complete semantic predicate graphs" in lower:
+            return "predicate_set_evaluator"
+        if "refine two high-scoring complete semantic predicate sets" in lower:
+            return "predicate_set_refinement"
+        if "candidate semantic proof graph for set-level p_ess optimization" in lower:
+            return "predicate_set_candidate"
+        if "semantic proof graph p_ess" in lower:
             return "predicate_distillation"
-        if "build an evidence plan for r_star" in lower:
+        if (
+            "build an evidence plan for r_star" in lower
+            or "build a private evidence plan for r_star" in lower
+        ):
             return "rstar_evidence_plan"
         if "write the final r_star explanation" in lower:
             return "rstar_final"
@@ -83,6 +109,8 @@ class LLMClient:
             return "predicate_match"
         if "evaluating whether each anonymous explanation explicitly covers" in lower:
             return "gold_coverage"
+        if "assigning importance weights to official dataset gold predicates" in lower:
+            return "gold_predicate_importance"
         if "ast back-translation" in lower:
             return "ast_backtranslation"
         if "back-translating the generated code" in lower:
@@ -140,20 +168,31 @@ class LLMClient:
     def _api_generate(self, prompt: str, temperature: float, max_tokens: int) -> str:
         url = f"{self.base_url}/chat/completions"
         payload = self._chat_payload(prompt, temperature, max_tokens)
-        request = urllib.request.Request(
-            url,
-            data=json.dumps(payload).encode("utf-8"),
-            headers={"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"},
-            method="POST",
-        )
-        try:
-            with urllib.request.urlopen(request, timeout=60) as response:
-                data: dict[str, Any] = json.loads(response.read().decode("utf-8"))
-        except urllib.error.HTTPError as exc:
-            body = exc.read().decode("utf-8", errors="replace")
-            raise RuntimeError(f"LLM API request failed: HTTP {exc.code} {exc.reason}: {body}") from exc
-        except urllib.error.URLError as exc:
-            raise RuntimeError(f"LLM API request failed: {exc}") from exc
+        data: dict[str, Any] | None = None
+        for attempt in range(self.transport_retries + 1):
+            request = urllib.request.Request(
+                url,
+                data=json.dumps(payload).encode("utf-8"),
+                headers={"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"},
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(request, timeout=self.request_timeout_seconds) as response:
+                    data = json.loads(response.read().decode("utf-8"))
+                break
+            except urllib.error.HTTPError as exc:
+                body = exc.read().decode("utf-8", errors="replace")
+                if exc.code not in {408, 409, 429, 500, 502, 503, 504} or attempt >= self.transport_retries:
+                    raise RuntimeError(
+                        f"LLM API request failed: HTTP {exc.code} {exc.reason}: {body}"
+                    ) from exc
+                self._wait_before_retry(attempt, f"HTTP {exc.code}")
+            except (urllib.error.URLError, TimeoutError, socket.timeout) as exc:
+                if attempt >= self.transport_retries:
+                    raise RuntimeError(f"LLM API request failed: {exc}") from exc
+                self._wait_before_retry(attempt, type(exc).__name__)
+        if data is None:
+            raise RuntimeError("LLM API request failed without a response.")
         choice = data["choices"][0]
         content = (choice.get("message") or {}).get("content")
         usage = data.get("usage") or {}
@@ -163,11 +202,25 @@ class LLMClient:
             raise EmptyLLMResponseError("LLM API returned no textual message content.")
         return content.strip()
 
+    def _wait_before_retry(self, attempt: int, reason: str) -> None:
+        delay = self.retry_backoff_seconds * (2**attempt)
+        LOGGER.warning(
+            "Transient LLM API failure (%s); retrying in %.1fs (%d/%d).",
+            reason,
+            delay,
+            attempt + 1,
+            self.transport_retries,
+        )
+        if delay > 0:
+            time.sleep(delay)
+
     def _chat_payload(self, prompt: str, temperature: float, max_tokens: int) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "model": self.model,
             "messages": [{"role": "user", "content": prompt}],
         }
+        if self.reasoning_effort:
+            payload["reasoning_effort"] = self.reasoning_effort
         if self._uses_max_completion_tokens():
             payload["max_completion_tokens"] = max_tokens
             # New reasoning-family models often reject non-default temperature values.
@@ -183,51 +236,134 @@ class LLMClient:
 
     def _mock_generate(self, prompt: str) -> str:
         lower = prompt.lower()
-        if "select the essential predicates" in lower and "selected_predicate_ids" in lower:
-            selected = []
+        if "assigning importance weights to official dataset gold predicates" in lower:
+            weights = {}
+            for line in prompt.splitlines():
+                match = re.match(r"\s*- id=(g\d+); kind=([^;]+); final_answer=(True|False);", line)
+                if not match:
+                    continue
+                predicate_id, kind, final_answer = match.groups()
+                weights[predicate_id] = 3 if final_answer == "True" else (2 if kind == "inference" else 1)
+            return json.dumps({"weights": weights})
+        if "set-level evaluator for complete semantic predicate graphs" in lower:
+            candidate_ids = list(
+                dict.fromkeys(
+                    re.findall(r'"candidate_id"\s*:\s*"(Candidate \d+)"', prompt)
+                )
+            )
+            return json.dumps(
+                {
+                    "evaluations": [
+                        {
+                            "candidate_id": candidate_id,
+                            "importance": 80,
+                            "sufficiency": 80,
+                            "connectivity": 80,
+                            "non_redundancy": 80,
+                            "conciseness": 80,
+                            "missing_bridge_source_ids": [],
+                            "unsupported_claims": [],
+                            "redundant_groups": [],
+                            "task_conflict": False,
+                            "critique": "The complete set is structurally valid in mock mode.",
+                        }
+                        for candidate_id in candidate_ids
+                    ]
+                }
+            )
+        if (
+            "candidate semantic proof graph for set-level p_ess optimization" in lower
+            or "refine two high-scoring complete semantic predicate sets" in lower
+        ):
+            semantic_predicates = []
             for line in prompt.splitlines():
                 stripped = line.strip()
                 if not stripped.startswith("- id="):
                     continue
                 pred_id = stripped.split(";", 1)[0].replace("- id=", "").strip()
-                lowered = stripped.lower()
-                if "type=assign" in lowered or "type=dependency" in lowered:
+                content = stripped.split("content=", 1)[-1].strip()
+                role = "answer" if "type=answer" in stripped.lower() else (
+                    "premise" if "type=constant" in stripped.lower() else "bridge"
+                )
+                semantic_predicates.append(
+                    {
+                        "claim": content,
+                        "role": role,
+                        "source_ids": [pred_id],
+                        "depends_on_source_ids": [],
+                    }
+                )
+            return json.dumps({"semantic_predicates": semantic_predicates, "omitted_source_ids": []})
+        if "semantic proof graph p_ess" in lower and "semantic_predicates" in lower:
+            semantic_predicates = []
+            for line in prompt.splitlines():
+                stripped = line.strip()
+                if not stripped.startswith("- id="):
                     continue
-                if "unused" in lowered:
-                    continue
-                selected.append(pred_id)
-            return json.dumps({"selected_predicate_ids": selected})
+                pred_id = stripped.split(";", 1)[0].replace("- id=", "").strip()
+                content = stripped.split("content=", 1)[-1].strip()
+                role = "answer" if "type=answer" in stripped.lower() else (
+                    "premise" if "type=constant" in stripped.lower() else "bridge"
+                )
+                semantic_predicates.append(
+                    {
+                        "claim": content,
+                        "role": role,
+                        "source_ids": [pred_id],
+                        "depends_on_source_ids": [],
+                    }
+                )
+            return json.dumps({"semantic_predicates": semantic_predicates, "omitted_source_ids": []})
         if "match p_raw and p_ess predicates" in lower:
             return json.dumps({"P_raw": [], "P_ess": []})
-        if "build an evidence plan for r_star" in lower:
+        if (
+            "build an evidence plan for r_star" in lower
+            or "build a private evidence plan for r_star" in lower
+        ):
+            predicate_ids = []
+            match = re.search(r"available predicate ids:\s*(\[[^\n]*\])", prompt, flags=re.IGNORECASE)
+            if match:
+                try:
+                    predicate_ids = json.loads(match.group(1))
+                except json.JSONDecodeError:
+                    predicate_ids = []
             return json.dumps(
                 {
                     "global_strategy": "Organize the explanation around the code-derived intermediate evidence and final conclusion.",
                     "ordered_steps": [
                         {
-                            "step_id": "s1",
-                            "claim": "Use the task facts and code-derived evidence to establish the intermediate reasoning path.",
-                            "support_ids": [],
-                            "source_hint": "P_ess/R_B/R_C",
-                        },
-                        {
-                            "step_id": "s2",
-                            "claim": "Connect the intermediate reasoning path to the final answer.",
-                            "support_ids": [],
-                            "source_hint": "P_ess",
-                        },
+                            "step_id": f"s{index}",
+                            "claim": f"Express code-derived claim {predicate_id}.",
+                            "role": "core",
+                            "support_ids": [predicate_id],
+                            "depends_on_steps": [f"s{index - 1}"] if index > 1 else [],
+                            "complementary_sources": [],
+                        }
+                        for index, predicate_id in enumerate(predicate_ids, start=1)
                     ],
                     "conflicts": [],
                     "redundant_predicate_ids": [],
                 }
             )
         if "write the final r_star explanation from the evidence plan" in lower:
+            predicate_ids = list(dict.fromkeys(re.findall(r'"(e\d{4}|p\d{4})"', prompt)))
+            phrases = {predicate_id: f"Evidence {predicate_id}" for predicate_id in predicate_ids}
+            explanation = ". ".join(phrases.values())
+            if explanation:
+                explanation += ". Therefore, the code-derived conclusion follows."
+            else:
+                explanation = "The available complementary evidence supports the conclusion."
             return json.dumps(
                 {
-                    "final_explanation": "The relevant facts are identified from the task, then the code-derived reasoning path connects them through the necessary intermediate steps. This supports the final answer without adding unsupported assumptions.",
-                    "used_predicate_ids": [],
+                    "final_explanation": explanation,
+                    "used_predicate_ids": predicate_ids,
                     "omitted_predicate_ids": [],
+                    "core_claim_evidence": phrases,
                 }
+            )
+        if "final r_star ablation explanation without p_ess" in lower:
+            return json.dumps(
+                {"final_explanation": "The available direct, code, and AST evidence supports the final conclusion."}
             )
         if "score several explanations" in lower:
             labels = []
@@ -256,4 +392,3 @@ class LLMClient:
         if "explain the generated code" in lower or "generate r_b" in lower:
             return "The code computes intermediate quantities and assigns the final result to answer."
         return "The answer is obtained by applying the stated reasoning steps to the task."
-

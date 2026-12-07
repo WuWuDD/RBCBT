@@ -1,6 +1,10 @@
+import random
 from pathlib import Path
 from statistics import mean
 from typing import Any
+
+from src.evaluation.eligibility import eligible_rows
+from src.evaluation.explanation_length import summarize_explanation_lengths
 
 
 SCORE_DIMS = ("clarity", "completeness", "coherence", "faithfulness", "overall")
@@ -12,11 +16,16 @@ PREDICATE_COUNT_KEYS = {
 
 
 def summarize_paper_run(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    total = len(rows)
+    rows = eligible_rows(rows)
     return {
         "num_instances": len(rows),
+        "num_instances_total": total,
+        "num_instances_skipped": total - len(rows),
         "predicates": _predicate_summary(rows),
         "explanations": _explanation_summary(rows),
         "ablation": _ablation_summary(rows),
+        "explanation_lengths": summarize_explanation_lengths(rows),
     }
 
 
@@ -49,6 +58,30 @@ def render_paper_tables(
             numeric_columns={1, 2, 3, 4, 5, 6},
         )
     )
+    length_summary = summary.get("explanation_lengths") or {}
+    length_rows = []
+    for label in ("R_A_direct", "R_B_code", "R_C_ast", "R_star_final"):
+        item = (length_summary.get("candidate_summaries") or {}).get(label) or {}
+        length_rows.append([
+            label,
+            _fmt(item.get("mean_word_count")),
+            _fmt(item.get("median_word_count")),
+            _fmt(item.get("mean_reference_word_count")),
+            _fmt(item.get("mean_word_ratio_to_reference")),
+            _fmt(item.get("median_word_ratio_to_reference")),
+            _fmt(item.get("mean_word_delta_vs_reference")),
+            item.get("num_evaluated", 0),
+        ])
+    lines.extend(["", "## Explanation Length vs. Dataset Reference Rationale", ""])
+    lines.append("The reference is the complete dataset-provided gold rationale/proof (`gold_reasoning`), never the short answer label. Legacy rows without that field are explicitly marked as a persisted canonical P_gold fallback.")
+    lines.append("")
+    lines.extend(
+        _markdown_table(
+            ["explanation", "mean words", "median words", "mean reference words", "mean length ratio", "median length ratio", "mean word delta", "n"],
+            length_rows,
+            numeric_columns={1, 2, 3, 4, 5, 6, 7},
+        )
+    )
     lines.extend(["", "## Ablation Judge Scores (100-point)", ""])
     ablation_rows = [_score_row_values(name, stats) for name, stats in summary["ablation"].items()]
     lines.extend(
@@ -60,39 +93,54 @@ def render_paper_tables(
     )
     if gold_coverage_summary:
         coverage = gold_coverage_summary.get("candidate_summaries") or {}
-        comparison = ((gold_coverage_summary.get("comparison") or {}).get("R_star_final_minus_R_A_direct") or {})
-        ci = comparison.get("bootstrap_95_ci") or [None, None]
+        comparison_groups = (
+            ("raw coverage", gold_coverage_summary.get("comparison") or {}),
+            ("weighted coverage", gold_coverage_summary.get("weighted_comparison") or {}),
+            ("critical predicate recall", gold_coverage_summary.get("critical_comparison") or {}),
+        )
         coverage_rows = []
-        for label in ("R_A_direct", "R_star_final"):
+        for label in ("R_A_direct", "R_B_code", "R_C_ast", "R_star_final"):
             item = coverage.get(label) or {}
             coverage_rows.append([
                 label,
                 _fmt(item.get("mean_gold_coverage")),
+                _fmt(item.get("mean_weighted_gold_coverage")),
+                _fmt(item.get("mean_critical_predicate_recall")),
                 _fmt(item.get("mean_coverage_per_100_words")),
+                _fmt(item.get("mean_weighted_coverage_per_100_words")),
                 _fmt(item.get("mean_word_count")),
                 item.get("num_evaluated", 0),
+                item.get("num_weighted_evaluated", 0),
                 item.get("num_invalid", 0),
             ])
         lines.extend(["", "## Gold Predicate Coverage", ""])
         lines.extend(
             _markdown_table(
-                ["explanation", "coverage", "coverage / 100 words", "mean words", "valid n", "invalid n"],
+                ["explanation", "raw coverage", "weighted coverage", "critical recall", "raw / 100 words", "weighted / 100 words", "mean words", "raw n", "weighted n", "invalid n"],
                 coverage_rows,
-                numeric_columns={1, 2, 3, 4, 5},
+                numeric_columns={1, 2, 3, 4, 5, 6, 7, 8, 9},
             )
         )
         lines.extend([
             "",
-            "| comparison | mean delta | bootstrap 95% CI | paired randomization p | n |",
-            "|---|---:|---:|---:|---:|",
-            "| R_star_final - R_A_direct | {} | [{}, {}] | {} | {} |".format(
-                _fmt(comparison.get("mean_delta")),
-                _fmt(ci[0]),
-                _fmt(ci[1]),
-                _fmt(comparison.get("paired_randomization_p")),
-                comparison.get("n", 0),
-            ),
+            "| metric | comparison | mean delta | bootstrap 95% CI | paired randomization p | n |",
+            "|---|---|---:|---:|---:|---:|",
         ])
+        for metric, comparisons in comparison_groups:
+            for baseline in ("R_A_direct", "R_B_code", "R_C_ast"):
+                comparison = comparisons.get(f"R_star_final_minus_{baseline}", {})
+                ci = comparison.get("bootstrap_95_ci") or [None, None]
+                lines.append(
+                    "| {} | R_star_final - {} | {} | [{}, {}] | {} | {} |".format(
+                        metric,
+                        baseline,
+                        _fmt(comparison.get("mean_delta")),
+                        _fmt(ci[0]),
+                        _fmt(ci[1]),
+                        _fmt(comparison.get("paired_randomization_p")),
+                        comparison.get("n", 0),
+                    )
+                )
     lines.append("")
     return "\n".join(lines)
 
@@ -107,8 +155,13 @@ def write_paper_tables(
     path.write_text(render_paper_tables(summary, gold_coverage_summary), encoding="utf-8")
 
 
-def summarize_unified_judge_rows(rows: list[dict[str, Any]]) -> dict[str, Any]:
+def summarize_unified_judge_rows(
+    rows: list[dict[str, Any]],
+    config: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """Summarize independent main and ablation views from one canonical judge panel."""
+    config = config or {}
+    rows = eligible_rows(rows)
     main_labels = sorted({label for row in rows for label in (row.get("main_explanation_eval") or {}).keys()})
     ablation_labels = sorted({label for row in rows for label in (row.get("ablation_explanation_eval") or {}).keys()})
     return {
@@ -121,6 +174,7 @@ def summarize_unified_judge_rows(rows: list[dict[str, Any]]) -> dict[str, Any]:
             label: _score_summary([(row.get("ablation_explanation_eval") or {}).get(label) for row in rows])
             for label in ablation_labels
         },
+        "ablation_comparisons": _unified_ablation_comparisons(rows, ablation_labels, config),
     }
 
 
@@ -142,13 +196,50 @@ def render_unified_judge_tables(summary: dict[str, Any]) -> str:
         )
     )
     lines.extend(["", "## Ablation Judge Scores (100-point)", ""])
-    ablation_rows = [_score_row_values(name, stats) for name, stats in summary.get("ablation", {}).items()]
+    comparisons = (summary.get("ablation_comparisons") or {}).get("conditions", {})
+    ablation_rows = []
+    for name, stats in summary.get("ablation", {}).items():
+        row = _score_row_values(name, stats)
+        comparison = comparisons.get(name)
+        if comparison:
+            ci = comparison.get("bootstrap_95_ci") or [None, None]
+            row.extend(
+                [
+                    _fmt_signed(comparison.get("mean_delta")),
+                    f"[{_fmt(ci[0])}, {_fmt(ci[1])}]",
+                    "{}/{}/{}".format(
+                        comparison.get("full_wins", 0),
+                        comparison.get("ties", 0),
+                        comparison.get("full_losses", 0),
+                    ),
+                ]
+            )
+        else:
+            row.extend(["--", "--", "--"])
+        ablation_rows.append(row)
     lines.extend(
         _markdown_table(
-            ["ablation condition", "clarity", "completeness", "coherence", "faithfulness", "overall", "n"],
+            [
+                "ablation condition",
+                "clarity",
+                "completeness",
+                "coherence",
+                "faithfulness",
+                "overall",
+                "n",
+                "delta vs Full",
+                "paired bootstrap 95% CI",
+                "Full W/T/L",
+            ],
             ablation_rows,
             numeric_columns={1, 2, 3, 4, 5, 6},
         )
+    )
+    lines.extend(
+        [
+            "",
+            "Delta is condition minus Full (Rstar_complete). Full W/T/L counts instances where Full scores higher than, ties, or scores lower than the condition.",
+        ]
     )
     lines.append("")
     return "\n".join(lines)
@@ -220,6 +311,81 @@ def _score_summary(items: list[dict[str, Any] | None]) -> dict[str, Any]:
     }
 
 
+def _unified_ablation_comparisons(
+    rows: list[dict[str, Any]],
+    labels: list[str],
+    config: dict[str, Any],
+) -> dict[str, Any]:
+    baseline = "Rstar_complete"
+    bootstrap_samples = max(100, int(config.get("bootstrap_samples", 2000)))
+    seed = int(config.get("random_order_seed", 2026))
+    conditions: dict[str, Any] = {}
+    for label in labels:
+        if label == baseline:
+            continue
+        deltas = []
+        for row in rows:
+            evaluations = row.get("ablation_explanation_eval") or {}
+            full = _item_overall(evaluations.get(baseline))
+            condition = _item_overall(evaluations.get(label))
+            if full is not None and condition is not None:
+                deltas.append(condition - full)
+        conditions[label] = _paired_delta_summary(
+            deltas,
+            bootstrap_samples=bootstrap_samples,
+            seed=seed,
+        )
+    return {
+        "baseline": baseline,
+        "delta_definition": "condition_minus_full",
+        "wtl_definition": "full_higher_tie_lower",
+        "bootstrap_samples": bootstrap_samples,
+        "bootstrap_seed": seed,
+        "conditions": conditions,
+    }
+
+
+def _item_overall(item: Any) -> float | None:
+    if not isinstance(item, dict):
+        return None
+    scores = item.get("scores")
+    if not isinstance(scores, dict):
+        return None
+    values = [scores.get(dim) for dim in ("clarity", "completeness", "coherence", "faithfulness")]
+    if not all(isinstance(value, (int, float)) for value in values):
+        return None
+    return mean(float(value) for value in values)
+
+
+def _paired_delta_summary(values: list[float], bootstrap_samples: int, seed: int) -> dict[str, Any]:
+    if not values:
+        return {
+            "mean_delta": None,
+            "bootstrap_95_ci": [None, None],
+            "full_wins": 0,
+            "ties": 0,
+            "full_losses": 0,
+            "n": 0,
+        }
+    rng = random.Random(seed)
+    bootstrap = [
+        mean(rng.choice(values) for _ in values)
+        for _ in range(bootstrap_samples)
+    ]
+    bootstrap.sort()
+    lower = bootstrap[int(0.025 * (len(bootstrap) - 1))]
+    upper = bootstrap[int(0.975 * (len(bootstrap) - 1))]
+    tolerance = 1e-12
+    return {
+        "mean_delta": mean(values),
+        "bootstrap_95_ci": [lower, upper],
+        "full_wins": sum(value < -tolerance for value in values),
+        "ties": sum(abs(value) <= tolerance for value in values),
+        "full_losses": sum(value > tolerance for value in values),
+        "n": len(values),
+    }
+
+
 def _score(item: dict[str, Any], dim: str) -> Any:
     scores = item.get("scores", {})
     return scores.get(dim) if isinstance(scores, dict) else None
@@ -236,6 +402,10 @@ def _mean_values(values: list[Any]) -> float | None:
 
 def _fmt(value: Any) -> str:
     return "n/a" if value is None else f"{float(value):.3f}"
+
+
+def _fmt_signed(value: Any) -> str:
+    return "n/a" if value is None else f"{float(value):+.3f}"
 
 
 def _predicate_row_values(name: str, stats: dict[str, Any]) -> list[Any]:

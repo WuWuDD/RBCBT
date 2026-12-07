@@ -1,0 +1,52 @@
+datasets:
+  entailmentbank:
+    source_results: outputs/runsF/5.6luna_juai_setpess/AB3_en200/main_results.jsonl
+    source_coverage: outputs/runsF/5.6luna_juai_setpess/AB3_en200/gold_coverage.jsonl
+    answer_kind: entailment
+    run_name: entailmentbank_200
+  musique_4hop:
+    source_results: outputs/runsF/5.6luna_juai_setpess/Amusique200/main_results.jsonl
+    source_coverage: outputs/runsF/5.6luna_juai_setpess/Amusique200/gold_coverage.jsonl
+    answer_kind: musique
+    run_name: musique_4hop_200
+  hover:
+    source_results: outputs/runsF/5.6luna_juai_setpess/hover200/main_results.jsonl
+    source_coverage: outputs/runsF/5.6luna_juai_setpess/hover200/gold_coverage.jsonl
+    answer_kind: hover
+    run_name: hover_200
+  proofwriter:
+    source_results: outputs/runsF/5.6luna_juai_setpess/Apw200/main_results.jsonl
+    source_coverage: outputs/runsF/5.6luna_juai_setpess/Apw200/gold_coverage.jsonl
+    answer_kind: proofwriter
+    run_name: proofwriter_200
+prompt_path: experiments/spec_direct/prompts.yaml
+evaluation_prompt_path: experiments/spec_direct/evaluation_prompts.yaml
+
+llm:
+  model: gpt-5.6-luna
+  base_url: https://api.openai.com/v1
+  temperature: 0.0
+  max_tokens: 8192
+  empty_response_retries: 2
+  request_timeout_seconds: 180
+  transport_retries: 2
+  retry_backoff_seconds: 1.0
+  cache_dir: experiments/spec_direct/cache
+
+judge:
+  random_order_repeats: 1
+  random_order_seed: 2026
+  parse_retries: 1
+
+gold_coverage:
+  randomize_order: true
+  random_order_repeats: 1
+  random_order_seed: 2026
+  max_tokens: 8192
+  max_retries: 1
+  require_all_passes: true
+
+statistics:
+  bootstrap_samples: 2000
+  permutation_samples: 5000
+  seed: 2026

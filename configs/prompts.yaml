@@ -1,16 +1,79 @@
+code_reasoning_spec: |
+  Build a task-grounded reasoning specification that will be compiled into an executable Python proof program.
+
+  Task:
+  {question}
+
+  Requirements:
+  - Identify exactly what the question asks for before selecting evidence.
+  - Select only task facts that are necessary to determine the answer; ignore facts that merely mention a related concept.
+  - State every indispensable bridge inference between the selected facts and the answer.
+  - Distinguish premises from derived conclusions and order all steps by dependency.
+  - The proposed answer must have the semantic type requested by the question. Do not answer a text question with a Boolean flag.
+  - Do not use any gold answer, gold proof, evaluation criterion, or external knowledge.
+  - Return strict JSON only.
+
+  Format:
+  {{
+    "target": "the quantity, entity, property, location, or conclusion requested",
+    "proposed_answer": "the answer derived from the task",
+    "ordered_steps": [
+      {{
+        "step_id": "s1",
+        "role": "premise",
+        "claim": "task-grounded fact or derived conclusion",
+        "depends_on_steps": []
+      }}
+    ],
+    "answer_support_steps": ["s3"]
+  }}
+
 code_generation: |
   You are generating an executable Python proof program for a reasoning task.
   Task: {question}
 
+  Reasoning specification:
+  {reasoning_spec}
+
   Requirements:
   - Return only Python code, with no markdown fences or prose.
+  - Do not emit assert statements, self-tests, or expected-answer checks.
+  - Use only valid Python identifiers, and define every referenced variable before it is used.
+  - Always assign answer a non-None scalar value or short string derived by the program.
   - Encode the complete reasoning path needed to solve the task, not only the final answer.
+  - Compile the supplied reasoning specification faithfully. Do not replace its proposed answer or introduce a different reasoning path.
   - Represent each task fact actually used by the proof with a semantically meaningful variable.
   - Derive every necessary bridge claim and intermediate conclusion through executable expressions that depend on earlier variables.
   - Define a variable named answer from the final derived condition or value. Do not assign an answer literal without connecting it to the intermediate reasoning path.
+  - The runtime value of answer must have the semantic type requested by the task. A Boolean answer is valid only for an explicitly Boolean task.
   - Use descriptive variable names that preserve the domain meaning of each reasoning step.
   - Exclude distractors and implementation-only operations.
   - Keep the program concise but proof-complete, deterministic, and faithful to the stated facts.
+  - Do not use files, network calls, imports, eval, exec, or system operations.
+
+code_repair: |
+  Repair an executable Python proof program that failed validation or restricted execution.
+
+  Task:
+  {question}
+
+  Reasoning specification:
+  {reasoning_spec}
+
+  Failed program:
+  {code}
+
+  Validation or execution error:
+  {error}
+
+  Requirements:
+  - Return only the complete corrected Python code, with no markdown fences or prose.
+  - Fix the reported failure while preserving the supplied reasoning path.
+  - Do not replace the reasoning with a literal answer or introduce a different solution.
+  - Do not emit assert statements, self-tests, or expected-answer checks.
+  - Use valid identifiers and define every referenced variable before use.
+  - Define answer as a non-None scalar value or short string derived from the proof.
+  - Do not use any gold answer, gold proof, evaluation signal, or external knowledge.
   - Do not use files, network calls, imports, eval, exec, or system operations.
 
 R_A_direct_explanation: |
@@ -18,55 +81,91 @@ R_A_direct_explanation: |
   Task: {question}
 
 R_B_code_explanation: |
-  Write a reasoning explanation by back-translating the generated code.
-  Task: {question}
-  Code:
+  Perform a back-translation of the generated program.
+
+  Describe the computations, assignments, conditions, and returned result
+  explicitly represented in the program, following their program order.
+  Do not reconstruct unstated intermediate reasoning, add background facts
+  from the task, repair the program, or introduce alternative reasoning.
+  Do not infer additional domain claims solely from suggestive variable names.
+
+  Return only the explanation.
+
+  Question:
+  {question}
+
+  Program:
   {code}
 
 R_C_ast_backtranslation: |
-  Write a reasoning explanation by back-translating the Python AST structure.
-  Task: {question}
-  Python AST structure:
+  Given the question and the program's AST representation, directly
+  translate the represented structure into a natural-language explanation.
+
+  Preserve the order and dependencies visible in the AST.
+  Explain only relations explicitly encoded in the AST.
+  Do not use execution results, reconstruct omitted reasoning, add external
+  knowledge, or infer intermediate steps that are not represented.
+  Return only the explanation.
+
+  Question:
+  {question}
+
+  AST representation:
   {ast_structure}
 
 predicate_distillation: |
-  Select the essential predicates P_ess from the raw code-derived predicates P_raw.
-  This is a distillation step:
-  P_ess must be the complete, non-redundant set of code-derived predicates needed to reconstruct the causal reasoning path from the task facts to the final answer.
+  Convert the answer-sliced code predicates into a compact semantic proof graph P_ess.
+  P_ess must preserve the executed causal chain from task-grounded premises through indispensable bridge conclusions to the runtime answer.
 
   Task:
   {question}
 
-  Raw predicates P_raw:
+  Answer-sliced and runtime-merged code predicates:
   {predicates}
 
-  Keep predicates that represent:
-  1. task facts used in the reasoning,
-  2. necessary bridge facts, definitions, type relations, or constraints,
-  3. intermediate conclusions,
-  4. causal or entailment links between facts,
-  5. final answer evidence.
-
-  Remove:
-  1. pure assignments that only duplicate a runtime_value,
-  2. dependency predicates when the same semantic relation is already expressed by a domain predicate,
-  3. operation(and, ...) predicates unless no clearer inference predicate exists,
-  4. formatting, parsing, string construction, and return mechanics,
-  5. duplicate predicates expressing the same reasoning step.
+  Available source predicate ids:
+  {predicate_ids}
 
   Requirements:
-  - Preserve the complete dependency chain from used task facts through bridge claims and intermediate conclusions to the final answer.
-  - Prefer domain-level predicates over implementation-level predicates.
-  - Remove a predicate only when another selected predicate expresses the same semantic step or it has no role in the answer dependency path.
-  - Do not compress away distinct causal or entailment steps merely because the final answer can still be guessed.
-  - Preserve the original predicate ids exactly. Do not invent new predicates.
+  - Rewrite implementation syntax such as constant(...), operation(...), assign(...), and runtime_value(...) as concise domain-level claims.
+  - Merge source predicates only when they jointly express one semantic premise or inference. Do not merge distinct bridge conclusions.
+  - Preserve every indispensable premise, intermediate conclusion, causal link, constraint, and final-answer relation on the executed answer path.
+  - Use execution_value only to record what the program actually established; do not turn implementation mechanics into extra claims.
+  - For each semantic predicate, list all source_ids that it represents and source predicates that directly support it in depends_on_source_ids.
+  - role must be premise, bridge, or answer. Exactly one semantic predicate must represent the runtime answer.
+  - Every available source id must occur exactly once, either in one semantic predicate's source_ids or in omitted_source_ids.
+  - Omit only duplicate syntax, formatting mechanics, or dependency rows already represented by a semantic claim.
+  - Do not use or infer any gold answer, gold proof, coverage target, importance weight, or evaluation criterion.
   - Return strict JSON only.
 
   Format:
   {{
-    "selected_predicate_ids": ["p0001", "p0002"]
+    "semantic_predicates": [
+      {{
+        "claim": "domain-level premise or inference",
+        "role": "bridge",
+        "source_ids": ["p0001", "p0002"],
+        "depends_on_source_ids": ["p0000"]
+      }}
+    ],
+    "omitted_source_ids": ["p0009"]
   }}
 
+
+predicate_distillation_repair: |
+  Correct a semantic P_ess response that failed structural validation.
+  Validation error:
+  {validation_error}
+
+  Original distillation request:
+  {original_prompt}
+
+  Requirements:
+  - Regenerate the complete response while correcting the stated validation error.
+  - Account for every available source id exactly once.
+  - Preserve exactly one answer predicate and all indispensable answer-path dependencies.
+  - Do not use gold annotations, generated explanations, or evaluation signals.
+  - Return strict JSON only in the format required by the original request.
 
 R_star_evidence_plan: |
   Build an evidence plan for R_star, the final code-derived reasoning explanation.
@@ -84,6 +183,9 @@ R_star_evidence_plan: |
   AST back-translation R_C:
   {R_C}
 
+  Program execution answer a:
+  {runtime_answer}
+  
   Essential predicates P_ess, with stable ids:
   {predicates}
 
@@ -91,13 +193,22 @@ R_star_evidence_plan: |
   {predicate_ids}
 
   Requirements:
-  - Treat P_ess as the primary code-derived evidence. Use R_B and R_C to recover ordering and reasoning structure. Use R_A only for task-level wording when it agrees with the code-derived evidence.
-  - Resolve conflicts by preferring P_ess and code-derived reasoning over unsupported natural-language claims.
-  - Produce an ordered, concise, proof-complete reasoning chain from used facts through every necessary bridge claim to the final answer.
-  - Every substantive ordered step must cite one or more support_ids from P_ess.
-  - Account for every available predicate id exactly once: cite it in one or more ordered_steps, or place it in redundant_predicate_ids when it is duplicate or implementation-only.
-  - Never omit a distinct causal or entailment step merely to shorten the plan.
-  - Merge predicates only when they express the same semantic reasoning step.
+  - Treat the semantic P_ess proof graph as the primary and authoritative reasoning backbone.
+  - Treat the program execution answer a as the result produced by the executed program, not as a benchmark reference answer or independent proof.
+  - Build an answer-centered reasoning chain that derives and supports a. Do not silently replace a with an answer from R_A, R_B, R_C, or external knowledge.
+  - Build the answer-centered chain from predicates marked on_answer_path, especially answer and core_bridge predicates.
+  - Use variables, depends_on, answer_distance, and code_role_hint to recover the actual dependency order instead of following predicate text or line order mechanically.
+  - Classify every available P_ess id exactly once as core, supporting, or redundant.
+  - Core predicates are answer predicates and indispensable bridge predicates on the dependency path. Every core predicate must appear in a core ordered step.
+  - Supporting predicates supply useful facts, definitions, or context. They may be grouped into supporting steps and later summarized when several predicates play the same explanatory role.
+  - Redundant predicates duplicate another semantic relation, only confirm a runtime state already attached as metadata, or expose implementation mechanics. Put them only in redundant_predicate_ids.
+  - Order core steps as a proof from necessary premises through bridge conclusions to the answer. Record step dependencies in depends_on_steps.
+  - Every core step must cite one or more P_ess support_ids. A supporting clarification may instead cite complementary_sources when it is directly grounded in the task and does not alter the code-derived conclusion.
+  - Use R_A only to clarify task relevance and natural wording, R_B only to cross-check code-level causality, and R_C only to cross-check structural dependencies.
+  - A substantive plan step must be grounded in one or more P_ess support_ids. R_A, R_B, and R_C may clarify a grounded step but must not become an independent proof backbone.
+  - Synthesize across sources. Do not default to the wording, ordering, or strategy of R_B or R_C, and do not reproduce any one draft wholesale.
+  - When sources differ, prefer the interpretation supported by P_ess and the task. A reference-only clarification must not introduce an unsupported substantive inference.
+  - Never omit an indispensable core bridge merely to shorten the plan, but merge semantically duplicate or low-level supporting details.
   - Do not mention any evaluation or assessment process in the plan.
   - Return strict JSON only.
 
@@ -108,8 +219,10 @@ R_star_evidence_plan: |
       {{
         "step_id": "s1",
         "claim": "reasoning claim to express in the final explanation",
+        "role": "core",
         "support_ids": ["p0001"],
-        "source_hint": "P_ess/R_B/R_C/R_A"
+        "depends_on_steps": [],
+        "complementary_sources": ["R_A", "R_B"]
       }}
     ],
     "conflicts": [
@@ -124,6 +237,8 @@ R_star_final: |
 
   Task:
   {question}
+  Program execution answer a:
+  {runtime_answer}
 
   Direct task-only explanation R_A:
   {R_A}
@@ -141,31 +256,70 @@ R_star_final: |
   {evidence_plan}
 
   Requirements:
-  - Use the evidence plan as the backbone and express every ordered reasoning step in the final natural-language proof.
-  - Start with the final answer or conclusion when it is clear, then justify it with the necessary supporting facts.
-  - Include all distinct task facts, bridge facts, and intermediate conclusions retained by the plan; do not skip links in the causal or entailment chain.
-  - Keep the explanation concise by merging only semantically duplicate statements, not distinct reasoning steps.
-  - Translate code-derived evidence into domain reasoning language. Avoid saying "the code checks", "the code assigns", or similar implementation wording unless no natural alternative exists.
-  - Use R_B and R_C only to recover ordering and structure; do not copy implementation details into the final explanation.
+  - Use the evidence plan's core steps as the backbone of the natural-language proof.
+  - State the program execution answer a and explain the code-derived reasoning chain that supports it.
+  - Treat a as the executed program result, not as a benchmark reference answer or sufficient evidence by itself.
+  - Express every core step explicitly and preserve its dependency on earlier core steps. Do not collapse distinct indispensable bridge claims into a generic summary.
+  - Include supporting steps selectively: retain details needed to understand a core inference, but summarize or omit supporting predicates that repeat the same explanatory role.
+  - Do not verbalize predicates classified as redundant.
+  - Treat semantic P_ess as the proof backbone while using R_A, R_B, and R_C only to clarify or cross-check already grounded steps.
+  - Synthesize complementary information instead of echoing a draft. Do not copy R_B or R_C's wording, full ordering, or explanation strategy.
+  - When a reference draft adds a substantive fact or inference not represented in the evidence plan, include it only when it is supported by the task and does not conflict with the P_ess-derived chain.
+  - Translate code-derived evidence into domain reasoning language. Avoid implementation narration such as "the code checks" or "the code assigns".
   - Preserve the answer or conclusion implied by the code-derived evidence.
   - Do not add claims that are not supported by the task or code-derived evidence.
-  - List every non-redundant P_ess id in used_predicate_ids and every plan-designated redundant id in omitted_predicate_ids; together these lists must account for every available P_ess id.
+  - Account for every P_ess id: core ids must be in used_predicate_ids; supporting ids may be used or omitted; redundant ids must be in omitted_predicate_ids.
+  - For every core id, return an exact contiguous phrase copied from final_explanation that explicitly realizes that core claim.
   - Remove predicate ids, source labels, planning notes, evaluation criteria, and assessment-process language from final_explanation.
-  - End with a direct final answer sentence.
   - Return strict JSON only.
 
   Format:
   {{
     "final_explanation": "final R_star text",
     "used_predicate_ids": ["p0001"],
-    "omitted_predicate_ids": ["p0009"]
+    "omitted_predicate_ids": ["p0009"],
+    "core_claim_evidence": {{
+      "p0001": "exact phrase from final_explanation"
+    }}
+  }}
+
+R_star_final_without_P_ess: |
+  Write the final R_star ablation explanation without P_ess and without an evidence-planning step.
+
+  Task:
+  {question}
+  Program execution answer a:
+  {runtime_answer}
+
+  Direct task-only explanation R_A:
+  {R_A}
+
+  Code-level explanation R_B:
+  {R_B}
+
+  AST back-translation R_C:
+  {R_C}
+
+  Requirements:
+  - Produce the final explanation directly in this single generation call. Do not create or mention an evidence plan.
+  - Treat the program execution answer a as the executed result to explain, not as benchmark supervision or independent evidence.
+  - Synthesize only claims supported by the task and the available R_A, R_B, and R_C drafts.
+  - Resolve disagreements using the task context; do not invent missing facts, predicates, execution evidence, or external knowledge.
+  - Present a coherent reasoning chain rather than copying any one draft or describing code mechanics.
+  - Start with the answer or conclusion when it is clear, justify it with the necessary reasoning, and end with a direct answer sentence.
+  - Do not mention source labels, ablation conditions, prompts, evaluation, or assessment.
+  - Return strict JSON only.
+
+  Format:
+  {{
+    "final_explanation": "final explanation generated without P_ess"
   }}
 
 
 llm_judge: |
   You are a strict evaluator of explanations for the same reasoning task.
 
-  Your goal is not to reward fluent writing. Your goal is to evaluate whether the explanation provides a complete, faithful, and logically valid reasoning chain.
+  Your goal is not to reward fluent writing. Evaluate whether each explanation provides a complete, faithful, and logically valid reasoning chain for the task.
 
   Task:
   {question}
@@ -179,12 +333,12 @@ llm_judge: |
       Whether the explanation is easy to understand, well organized, and not unnecessarily confusing.
       Do not reward verbosity by itself.
   * completeness:
-      Whether the explanation includes all necessary intermediate reasoning steps needed to justify the answer.
-      Penalize explanations that jump directly from evidence to conclusion, omit bridge facts, omit key constraints, or only restate the answer.
+      Whether the explanation includes all necessary intermediate reasoning steps needed to justify its conclusion from the task.
+      Penalize explanations that jump directly from evidence to conclusion, omit bridge facts, omit key constraints, only restate a conclusion, or give a conclusion unsupported by the task.
   * coherence:
       Whether the reasoning steps form a valid logical chain without contradictions, circular reasoning, or disconnected statements.
   * faithfulness:
-      Whether every stated reasoning step is supported by the task, context, or provided evidence.
+      Whether every stated reasoning step is supported by the task or its provided context.
       Penalize invented facts, unsupported assumptions, hallucinated intermediate steps, and claims that go beyond the given information.
 
   Return strict JSON only. Use exactly the labels shown above as keys. Do not include reasons or comments:
@@ -193,6 +347,40 @@ llm_judge: |
       "LABEL": {{"clarity": 0, "completeness": 0, "coherence": 0, "faithfulness": 0}}
     }}
   }}
+
+gold_predicate_importance: |
+  You are assigning importance weights to official dataset gold predicates for evaluation.
+
+  You may use only the task and the official gold predicates below. You do not see any system-generated explanation, code, execution trace, distilled predicate, model identity, score, or coverage result.
+
+  Task:
+  {question}
+
+  Official gold predicates, keyed by id:
+  {gold_predicates}
+
+  Assign every predicate exactly one integer weight:
+  - 3: indispensable proof bottleneck. This includes the final answer and intermediate inference nodes that connect necessary proof branches to the final conclusion.
+  - 2: important direct support. It materially supplies a required premise or inference input to a bottleneck, but is not itself the final conclusion or a central bridge.
+  - 1: supplementary, background, definitional, or explanatory-completeness information.
+
+  Requirements:
+  - Base the weight only on the predicate's role and supplied proof-topology metadata in the official annotation and task.
+  - Use proof_step, premise_index, marker, and conclusion_id only to reconstruct the official dependency structure. Blank topology fields carry no extra meaning.
+  - Do not label a predicate indispensable merely because it is detailed, specific, or close in wording to the question.
+  - Do not invent alternative proofs, missing facts, or unlisted reasoning.
+  - Do not use wording length, specificity, or surface fluency as a proxy for importance.
+  - Return strict JSON only. Do not include reasons, comments, predicate text, or extra ids.
+  - Include every shown predicate id exactly once with an integer in {{1, 2, 3}}.
+
+  Format:
+  {{
+    "weights": {{
+      "g0001": 3,
+      "g0002": 1
+    }}
+  }}
+
 
 gold_predicate_coverage: |
   You are evaluating whether each anonymous explanation explicitly covers official gold reasoning predicates.
@@ -255,8 +443,12 @@ gold_predicate_normalization: |
 
 
 predicate_match_sets_batch: |
-  Match P_raw and P_ess predicates to gold predicates in one batch call.
+  Evaluate matcher-defined many-to-many semantic overlap between P_raw,
+  P_ess, and the gold predicates in one batch call.
   Return strict JSON only. Do not include reasons or comments.
+
+  Task context:
+  {question}
 
   P_raw predicates, keyed by extracted_id:
   {raw_predicates}
@@ -269,8 +461,13 @@ predicate_match_sets_batch: |
 
   Requirements:
   - Match only semantically equivalent predicates.
-  - Within each predicate set, each extracted predicate can be matched at most once.
-  - Within each predicate set, each gold predicate can be matched at most once.
+  - Judge only content explicitly expressed by each predicate. Use the task
+    context only to disambiguate wording, not to supply missing content.
+  - Return every semantically corresponding pair.
+  - One extracted predicate may match multiple gold predicates.
+  - One gold predicate may match multiple extracted predicates.
+  - Do not impose a one-to-one assignment.
+  - Do not return the same extracted_id and gold_index pair more than once.
   - If uncertain, omit the match.
 
   Format:

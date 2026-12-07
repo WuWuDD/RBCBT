@@ -10,7 +10,39 @@ prontoqa_hard:
   path: data/raw/prontoqa_hard.jsonl
 pfolio:
   path: data/raw/pfolio.jsonl
+pfolio_hard:
+  path: data/raw/pfolio_hard.jsonl
 meqa:
   path: data/raw/meqa.jsonl
 entailmentbank_hard:
   path: data/raw/entailmentbank_hard.jsonl
+multihiertt:
+  path: data/raw/multihiertt.jsonl
+multihiertt_hard:
+  path: data/raw/multihiertt_hard.jsonl
+musique_4hop:
+  path: data/raw/musique_4hop.jsonl
+cladder_rung3:
+  path: data/raw/cladder_rung3.jsonl
+cladder_rung3_hard:
+  path: data/raw/cladder_rung3_hard.jsonl
+math_level34:
+  path: data/raw/math_level34.jsonl
+math_level34_hard:
+  path: data/raw/math_level34_hard.jsonl
+r4c_hard:
+  path: data/raw/r4c_hard.jsonl
+2wiki_evidence_hard:
+  path: data/raw/2wiki_evidence_hard.jsonl
+boardgameqa_depth4_hard:
+  path: data/raw/boardgameqa_depth4_hard.jsonl
+clutrr_8to10_hard:
+  path: data/raw/clutrr_8to10_hard.jsonl
+finqa_hard:
+  path: data/raw/finqa_hard.jsonl
+break_drop_hard:
+  path: data/raw/break_drop_hard.jsonl
+hover_4hop_hard:
+  path: data/raw/hover_4hop_hard.jsonl
+feverous_hybrid_hard:
+  path: data/raw/feverous_hybrid_hard.jsonl

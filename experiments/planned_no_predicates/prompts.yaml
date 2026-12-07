@@ -1,0 +1,72 @@
+no_predicate_plan: |
+  Prepare a brief outline for the final explanation using the available information.
+
+  Task:
+  {question}
+
+  Direct task-only explanation R_A:
+  {R_A}
+
+  Code-level explanation R_B:
+  {R_B}
+
+  AST back-translation R_C:
+  {R_C}
+
+  Program execution answer a:
+  {runtime_answer}
+
+  Requirements:
+  - Identify a small number of useful points that may help explain a.
+  - Treat a as the executed program result.
+  - Use only information from the task and the available R_A, R_B, and R_C drafts.
+  - Prefer information that is directly relevant to the answer.
+  - Similar or overlapping points may be combined.
+  - It is not necessary to reconstruct every intermediate reasoning step.
+  - Do not introduce external facts.
+  - Do not mention evaluation or assessment.
+  - Return strict JSON only.
+
+  Format:
+  {{
+    "summary": "brief description of the explanation approach",
+    "useful_points": [
+      {{"claim": "relevant reasoning or supporting information"}}
+    ]
+  }}
+
+no_predicate_final: |
+  Write a clear final explanation using the available information and the outline.
+
+  Task:
+  {question}
+
+  Program execution answer a:
+  {runtime_answer}
+
+  Direct task-only explanation R_A:
+  {R_A}
+
+  Code-level explanation R_B:
+  {R_B}
+
+  AST back-translation R_C:
+  {R_C}
+
+  Outline:
+  {evidence_plan}
+
+  Requirements:
+  - State a and explain it using the most relevant available information.
+  - Use the outline as guidance, but it is not necessary to include every point.
+  - Give enough reasoning for the answer to be understandable.
+  - Intermediate steps may be summarized or omitted when they are not needed for clarity.
+  - Prefer natural task-level language over code or implementation details.
+  - Combine overlapping information when convenient.
+  - Use only information supported by the task and supplied drafts.
+  - Do not introduce external facts.
+  - Do not mention source labels, planning notes, ablation conditions, evaluation, or assessment.
+  - Return strict JSON only.
+
+  Format:
+  {{"final_explanation": "final explanation"}}

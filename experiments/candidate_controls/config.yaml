@@ -1,0 +1,40 @@
+source_results: outputs/runsF/5.6luna_juai_setpess/AB3_en200/main_results.jsonl
+source_size: 200
+output_root: experiments/candidate_controls/runs
+cache_dir: experiments/candidate_controls/cache
+prompts: experiments/candidate_controls/prompts.yaml
+evaluation_prompts: experiments/candidate_controls/evaluation_prompts.yaml
+length_reference: R_star
+
+search:
+  strategy: self_refine
+  refinement_label: Local revision
+  max_feedback_issues: 1
+  refine_rounds: 3
+  parse_retries: 1
+
+budget:
+  # Set only to a measured, comparable reference. The old 40-round baseline
+  # is not a measurement of the full R* pipeline's generation cost.
+  reference_file: null
+  relative_tolerance: 0.15
+
+llm:
+  model: gpt-5.6-luna
+  base_url: https://api.openai.com/v1
+  temperature: 0.0
+  max_tokens: 8192
+  empty_response_retries: 2
+  request_timeout_seconds: 180
+  transport_retries: 2
+  retry_backoff_seconds: 1.0
+
+judge:
+  random_order_repeats: 3
+  random_order_seed: 2026
+  parse_retries: 1
+
+statistics:
+  bootstrap_samples: 2000
+  permutation_samples: 5000
+  seed: 2026

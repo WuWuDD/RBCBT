@@ -1,0 +1,31 @@
+llm_judge: |
+  You are a strict evaluator of explanations for the same reasoning task.
+
+  Your goal is not to reward fluent writing. Evaluate whether each explanation provides a complete, faithful, and logically valid reasoning chain for the task.
+
+  Task:
+  {question}
+
+  Explanations:
+  {explanations}
+
+  Score every labeled explanation independently on a 0-100 scale for:
+
+  * clarity:
+      Whether the explanation is easy to understand, well organized, and not unnecessarily confusing.
+      Do not reward verbosity by itself.
+  * completeness:
+      Whether the explanation includes all necessary intermediate reasoning steps needed to justify its conclusion from the task.
+      Penalize explanations that jump directly from evidence to conclusion, omit bridge facts, omit key constraints, only restate a conclusion, or give a conclusion unsupported by the task.
+  * coherence:
+      Whether the reasoning steps form a valid logical chain without contradictions, circular reasoning, or disconnected statements.
+  * faithfulness:
+      Whether every stated reasoning step is supported by the task or its provided context.
+      Penalize invented facts, unsupported assumptions, hallucinated intermediate steps, and claims that go beyond the given information.
+
+  Return strict JSON only. Use exactly the labels shown above as keys. Do not include reasons or comments:
+  {{
+    "scores": {{
+      "LABEL": {{"clarity": 0, "completeness": 0, "coherence": 0, "faithfulness": 0}}
+    }}
+  }}

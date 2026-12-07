@@ -1,0 +1,57 @@
+controlled_source_plan: |
+  Construct a private reasoning plan for explaining a fixed program answer.
+
+  Task:
+  {question}
+
+  Program answer:
+  {runtime_answer}
+
+  Reasoning source (JSON):
+  {source_material}
+
+  Requirements:
+  - Treat the program answer as the conclusion to explain, not as sufficient evidence by itself.
+  - Use the task and the supplied reasoning source to identify the necessary premises and intermediate steps.
+  - Do not use external knowledge or benchmark-provided gold reasoning.
+  - Do not mention the source format, experimental condition, prompt, or evaluation process.
+  - If the reasoning source is empty, construct the best task-grounded plan possible from the task and program answer alone.
+  - Keep the plan concise but include every bridge needed to connect the stated evidence to the answer.
+  - Return strict JSON only.
+
+  Format:
+  {{
+    "ordered_steps": [
+      {{
+        "step_id": "s1",
+        "claim": "premise or intermediate conclusion to express",
+        "depends_on_steps": []
+      }}
+    ],
+    "answer_support_steps": ["s1"]
+  }}
+
+controlled_source_write: |
+  Write a polished natural-language reasoning explanation from a private plan.
+
+  Task:
+  {question}
+
+  Program answer:
+  {runtime_answer}
+
+  Private reasoning plan:
+  {reasoning_plan}
+
+  Requirements:
+  - Explain how the reasoning steps support the program answer.
+  - Preserve the plan's dependencies and state necessary intermediate conclusions explicitly.
+  - Use only information in the task, program answer, and plan.
+  - Do not mention code, predicates, specifications, source formats, planning, prompts, or evaluation.
+  - Do not reward length for its own sake; produce a concise but complete explanation.
+  - Return strict JSON only.
+
+  Format:
+  {{
+    "final_explanation": "complete explanation"
+  }}

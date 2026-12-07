@@ -1,0 +1,151 @@
+# Copied verbatim from configs/prompts.yaml when this study was created.
+# All three arms use these same generation and evaluation instructions.
+
+R_star_evidence_plan: |
+  Build an evidence plan for R_star, the final code-derived reasoning explanation.
+  This is a private planning step used to organize evidence before writing the final explanation.
+  
+  Task:
+  {question}
+  
+  Direct task-only explanation R_A:
+  {R_A}
+  
+  Code-level explanation R_B:
+  {R_B}
+  
+  AST back-translation R_C:
+  {R_C}
+  
+  Program execution answer a:
+  {runtime_answer}
+  
+  Essential predicates P_ess, with stable ids:
+  {predicates}
+  
+  Available predicate ids:
+  {predicate_ids}
+  
+  Requirements:
+  - Treat the semantic P_ess proof graph as the primary and authoritative reasoning backbone.
+  - Treat the program execution answer a as the result produced by the executed program, not as a benchmark reference answer or independent proof.
+  - Build an answer-centered reasoning chain that derives and supports a. Do not silently replace a with an answer from R_A, R_B, R_C, or external knowledge.
+  - Build the answer-centered chain from predicates marked on_answer_path, especially answer and core_bridge predicates.
+  - Use variables, depends_on, answer_distance, and code_role_hint to recover the actual dependency order instead of following predicate text or line order mechanically.
+  - Classify every available P_ess id exactly once as core, supporting, or redundant.
+  - Core predicates are answer predicates and indispensable bridge predicates on the dependency path. Every core predicate must appear in a core ordered step.
+  - Supporting predicates supply useful facts, definitions, or context. They may be grouped into supporting steps and later summarized when several predicates play the same explanatory role.
+  - Redundant predicates duplicate another semantic relation, only confirm a runtime state already attached as metadata, or expose implementation mechanics. Put them only in redundant_predicate_ids.
+  - Order core steps as a proof from necessary premises through bridge conclusions to the answer. Record step dependencies in depends_on_steps.
+  - Every core step must cite one or more P_ess support_ids. A supporting clarification may instead cite complementary_sources when it is directly grounded in the task and does not alter the code-derived conclusion.
+  - Use R_A only to clarify task relevance and natural wording, R_B only to cross-check code-level causality, and R_C only to cross-check structural dependencies.
+  - A substantive plan step must be grounded in one or more P_ess support_ids. R_A, R_B, and R_C may clarify a grounded step but must not become an independent proof backbone.
+  - Synthesize across sources. Do not default to the wording, ordering, or strategy of R_B or R_C, and do not reproduce any one draft wholesale.
+  - When sources differ, prefer the interpretation supported by P_ess and the task. A reference-only clarification must not introduce an unsupported substantive inference.
+  - Never omit an indispensable core bridge merely to shorten the plan, but merge semantically duplicate or low-level supporting details.
+  - Do not mention any evaluation or assessment process in the plan.
+  - Return strict JSON only.
+  
+  Format:
+  {{
+    "global_strategy": "one sentence describing how the final explanation should be organized",
+    "ordered_steps": [
+      {{
+        "step_id": "s1",
+        "claim": "reasoning claim to express in the final explanation",
+        "role": "core",
+        "support_ids": ["p0001"],
+        "depends_on_steps": [],
+        "complementary_sources": ["R_A", "R_B"]
+      }}
+    ],
+    "conflicts": [
+      {{"description": "potential conflict", "resolution": "how to handle it"}}
+    ],
+    "redundant_predicate_ids": ["p0009"]
+  }}
+
+R_star_final: |
+  Write the final R_star explanation from the evidence plan.
+  R_star should read like a polished reasoning explanation, not a code commentary and not a predicate listing.
+  
+  Task:
+  {question}
+  Program execution answer a:
+  {runtime_answer}
+  
+  Direct task-only explanation R_A:
+  {R_A}
+  
+  Code-level explanation R_B:
+  {R_B}
+  
+  AST back-translation R_C:
+  {R_C}
+  
+  Essential predicates P_ess:
+  {predicates}
+  
+  Evidence plan:
+  {evidence_plan}
+  
+  Requirements:
+  - Use the evidence plan's core steps as the backbone of the natural-language proof.
+  - State the program execution answer a and explain the code-derived reasoning chain that supports it.
+  - Treat a as the executed program result, not as a benchmark reference answer or sufficient evidence by itself.
+  - Express every core step explicitly and preserve its dependency on earlier core steps. Do not collapse distinct indispensable bridge claims into a generic summary.
+  - Include supporting steps selectively: retain details needed to understand a core inference, but summarize or omit supporting predicates that repeat the same explanatory role.
+  - Do not verbalize predicates classified as redundant.
+  - Treat semantic P_ess as the proof backbone while using R_A, R_B, and R_C only to clarify or cross-check already grounded steps.
+  - Synthesize complementary information instead of echoing a draft. Do not copy R_B or R_C's wording, full ordering, or explanation strategy.
+  - When a reference draft adds a substantive fact or inference not represented in the evidence plan, include it only when it is supported by the task and does not conflict with the P_ess-derived chain.
+  - Translate code-derived evidence into domain reasoning language. Avoid implementation narration such as "the code checks" or "the code assigns".
+  - Preserve the answer or conclusion implied by the code-derived evidence.
+  - Do not add claims that are not supported by the task or code-derived evidence.
+  - Account for every P_ess id: core ids must be in used_predicate_ids; supporting ids may be used or omitted; redundant ids must be in omitted_predicate_ids.
+  - For every core id, return an exact contiguous phrase copied from final_explanation that explicitly realizes that core claim.
+  - Remove predicate ids, source labels, planning notes, evaluation criteria, and assessment-process language from final_explanation.
+  - Return strict JSON only.
+  
+  Format:
+  {{
+    "final_explanation": "final R_star text",
+    "used_predicate_ids": ["p0001"],
+    "omitted_predicate_ids": ["p0009"],
+    "core_claim_evidence": {{
+      "p0001": "exact phrase from final_explanation"
+    }}
+  }}
+
+llm_judge: |
+  You are a strict evaluator of explanations for the same reasoning task.
+  
+  Your goal is not to reward fluent writing. Evaluate whether each explanation provides a complete, faithful, and logically valid reasoning chain for the task.
+  
+  Task:
+  {question}
+  
+  Explanations:
+  {explanations}
+  
+  Score every labeled explanation independently on a 0-100 scale for:
+  
+  * clarity:
+      Whether the explanation is easy to understand, well organized, and not unnecessarily confusing.
+      Do not reward verbosity by itself.
+  * completeness:
+      Whether the explanation includes all necessary intermediate reasoning steps needed to justify its conclusion from the task.
+      Penalize explanations that jump directly from evidence to conclusion, omit bridge facts, omit key constraints, only restate a conclusion, or give a conclusion unsupported by the task.
+  * coherence:
+      Whether the reasoning steps form a valid logical chain without contradictions, circular reasoning, or disconnected statements.
+  * faithfulness:
+      Whether every stated reasoning step is supported by the task or its provided context.
+      Penalize invented facts, unsupported assumptions, hallucinated intermediate steps, and claims that go beyond the given information.
+  
+  Return strict JSON only. Use exactly the labels shown above as keys. Do not include reasons or comments:
+  {{
+    "scores": {{
+      "LABEL": {{"clarity": 0, "completeness": 0, "coherence": 0, "faithfulness": 0}}
+    }}
+  }}
+

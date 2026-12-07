@@ -1,0 +1,233 @@
+predicate_set_candidate_reasoning_coverage_first: |
+  Produce one complete candidate semantic proof graph for set-level P_ess optimization.
+  Use a reasoning-coverage-first perspective: retain every task-grounded premise and intermediate bridge needed to connect the executed reasoning path to its runtime answer. Prefer a complete connected chain over an aggressively short set, while still merging duplicate implementation rows.
+
+  Task:
+  {question}
+
+  Answer-sliced and runtime-merged P_raw source predicates:
+  {predicates}
+
+  Available source predicate ids:
+  {predicate_ids}
+
+  Requirements:
+  - Select and rewrite predicates only from the available P_raw source predicates. Never introduce unsupported facts or source ids.
+  - Rewrite implementation syntax as concise domain-level claims.
+  - Preserve complementary predicates whose joint presence forms a necessary reasoning bridge, even when one appears weak in isolation.
+  - Preserve the complete dependency path from task-grounded premises through bridge conclusions to exactly one runtime-answer predicate.
+  - Merge source predicates only when they jointly express one semantic step; do not collapse distinct bridge conclusions.
+  - role must be premise, bridge, or answer. Exactly one semantic predicate must have role answer.
+  - Every available source id must occur exactly once: either in one semantic predicate's source_ids or in omitted_source_ids.
+  - Omit only source predicates that are duplicate syntax, implementation mechanics, or irrelevant to the answer path.
+  - Do not use gold answers, gold proofs, generated explanations, evaluation scores, or external knowledge.
+  - Return strict JSON only.
+
+  Format:
+  {{
+    "semantic_predicates": [
+      {{
+        "claim": "domain-level premise or inference",
+        "role": "bridge",
+        "source_ids": ["p0001"],
+        "depends_on_source_ids": ["p0000"]
+      }}
+    ],
+    "omitted_source_ids": ["p0009"]
+  }}
+
+predicate_set_candidate_bridge_preserving: |
+  Produce one complete candidate semantic proof graph for set-level P_ess optimization.
+  Use a bridge-preserving perspective: identify the dependency chain represented by the source predicates and retain predicates that connect otherwise separated premises, intermediate conclusions, constraints, comparisons, and the runtime answer. A bridge may be useful only in combination with its parents and children, so judge groups jointly rather than predicate by predicate.
+
+  Task:
+  {question}
+
+  Answer-sliced and runtime-merged P_raw source predicates:
+  {predicates}
+
+  Available source predicate ids:
+  {predicate_ids}
+
+  Requirements:
+  - Select and rewrite predicates only from the available P_raw source predicates. Never introduce unsupported facts or source ids.
+  - Rewrite implementation syntax as concise domain-level claims.
+  - Preserve dependency-carrying bridge groups and causal links that make the task-to-answer chain connected.
+  - Keep distinct intermediate conclusions separate, while merging AST/runtime rows that express the same semantic step.
+  - Remove disconnected implementation details and semantically duplicate rows.
+  - role must be premise, bridge, or answer. Exactly one semantic predicate must have role answer.
+  - Every available source id must occur exactly once: either in one semantic predicate's source_ids or in omitted_source_ids.
+  - Do not use gold answers, gold proofs, generated explanations, evaluation scores, or external knowledge.
+  - Return strict JSON only.
+
+  Format:
+  {{
+    "semantic_predicates": [
+      {{
+        "claim": "domain-level premise or inference",
+        "role": "bridge",
+        "source_ids": ["p0001"],
+        "depends_on_source_ids": ["p0000"]
+      }}
+    ],
+    "omitted_source_ids": ["p0009"]
+  }}
+
+predicate_set_candidate_minimality_first: |
+  Produce one complete candidate semantic proof graph for set-level P_ess optimization.
+  Use a minimality-first perspective: find the smallest complete semantic predicate set that still contains a connected and sufficient derivation of the runtime answer. Remove repeated, implementation-level, and non-contributing information jointly, but never remove a predicate group if doing so breaks a necessary reasoning bridge.
+
+  Task:
+  {question}
+
+  Answer-sliced and runtime-merged P_raw source predicates:
+  {predicates}
+
+  Available source predicate ids:
+  {predicate_ids}
+
+  Requirements:
+  - Select and rewrite predicates only from the available P_raw source predicates. Never introduce unsupported facts or source ids.
+  - Rewrite implementation syntax as concise domain-level claims.
+  - Prefer fewer semantic predicates only after sufficiency and chain connectivity are preserved.
+  - Merge semantically duplicate source rows and omit formatting, assignment, and implementation mechanics already represented by a retained claim.
+  - Keep indispensable premises, bridge conclusions, constraints, and exactly one runtime-answer predicate.
+  - role must be premise, bridge, or answer. Exactly one semantic predicate must have role answer.
+  - Every available source id must occur exactly once: either in one semantic predicate's source_ids or in omitted_source_ids.
+  - Do not use gold answers, gold proofs, generated explanations, evaluation scores, or external knowledge.
+  - Return strict JSON only.
+
+  Format:
+  {{
+    "semantic_predicates": [
+      {{
+        "claim": "domain-level premise or inference",
+        "role": "bridge",
+        "source_ids": ["p0001"],
+        "depends_on_source_ids": ["p0000"]
+      }}
+    ],
+    "omitted_source_ids": ["p0009"]
+  }}
+
+predicate_set_evaluator: |
+  You are a set-level evaluator for complete semantic predicate graphs. Compare each candidate against the task and P_raw evidence as a whole. Predicate utility is non-additive: reward complementary groups that jointly form a derivation and penalize redundant groups that repeat the same information.
+
+  Evaluation pass identifier:
+  {evaluation_pass}
+
+  Task:
+  {question}
+
+  Answer-sliced and runtime-merged P_raw source predicates:
+  {predicates}
+
+  Available source predicate ids:
+  {predicate_ids}
+
+  Anonymous candidate predicate sets:
+  {candidate_sets}
+
+  Score every candidate independently from 0 to 100 on:
+  - importance: retained information contributes to deriving the runtime answer;
+  - sufficiency: all necessary premises, constraints, bridge steps, and the answer relation are present;
+  - connectivity: predicates jointly form a coherent dependency chain from task evidence to the answer;
+  - non_redundancy: semantically duplicate or implementation-equivalent information is avoided;
+  - conciseness: unnecessary details are excluded without sacrificing sufficiency.
+
+  Also return four mandatory diagnostics for the final selection gate:
+  - missing_bridge_source_ids: P_raw source ids whose omitted or disconnected content is required to complete the task-to-answer chain;
+  - unsupported_claims: semantic predicate ids in this candidate whose claims are not supported by their cited P_raw records;
+  - redundant_groups: groups of two or more semantic predicate ids in this candidate that repeat the same reasoning contribution;
+  - task_conflict: true only when the candidate contradicts an explicit task fact, constraint, entity binding, or relation.
+
+  Requirements:
+  - Evaluate complete sets, not isolated predicates.
+  - Check every claim and provenance id against P_raw. Unsupported content cannot receive credit.
+  - Return all four diagnostic fields for every candidate, using empty lists and false when no issue is found.
+  - Use only listed P_raw ids in missing_bridge_source_ids.
+  - Use only semantic predicate ids from the evaluated candidate in unsupported_claims and redundant_groups.
+  - Do not place prose descriptions in any diagnostic id list.
+  - Make the numerical scores, diagnostics, and concise critique mutually consistent.
+  - Do not favor a candidate merely because it is longer, shorter, or appears first.
+  - Do not use gold answers, gold proofs, generated explanations, or downstream evaluation results.
+  - Do not return an overall or preferred candidate; overall utility is computed outside the model.
+  - Return every supplied candidate_id exactly once and return strict JSON only.
+
+  Format:
+  {{
+    "evaluations": [
+      {{
+        "candidate_id": "Candidate 1",
+        "importance": 0,
+        "sufficiency": 0,
+        "connectivity": 0,
+        "non_redundancy": 0,
+        "conciseness": 0,
+        "missing_bridge_source_ids": ["p0004"],
+        "unsupported_claims": ["e0003"],
+        "redundant_groups": [["e0001", "e0002"]],
+        "task_conflict": false,
+        "critique": "specific set-level weakness or improvement"
+      }}
+    ]
+  }}
+
+predicate_set_refinement: |
+  Refine two high-scoring complete semantic predicate sets into one new complete candidate set. Work at the set level: preserve complementary predicate groups, restore a missing reasoning bridge, and jointly remove redundant groups when appropriate. Do not perform greedy one-predicate-at-a-time editing.
+
+  Task:
+  {question}
+
+  Answer-sliced and runtime-merged P_raw source predicates:
+  {predicates}
+
+  Available source predicate ids:
+  {predicate_ids}
+
+  Top candidate sets:
+  {top_candidates}
+
+  Set-level evaluator critiques:
+  {evaluator_critiques}
+
+  Requirements:
+  - The refined set must be constructed exclusively from the available P_raw source predicates.
+  - Preserve complementary groups from either candidate when their joint inclusion is needed for sufficiency or connectivity.
+  - Restore missing task-to-answer bridges identified by the critiques when supported by P_raw.
+  - Remove semantically duplicate or implementation-only groups without deleting indispensable dependencies.
+  - Rewrite retained source evidence as concise domain-level semantic claims.
+  - role must be premise, bridge, or answer. Exactly one semantic predicate must have role answer.
+  - Every available source id must occur exactly once: either in one semantic predicate's source_ids or in omitted_source_ids.
+  - Do not use gold answers, gold proofs, generated explanations, downstream scores, or external knowledge.
+  - Return the entire refined set as strict JSON only.
+
+  Format:
+  {{
+    "semantic_predicates": [
+      {{
+        "claim": "domain-level premise or inference",
+        "role": "bridge",
+        "source_ids": ["p0001"],
+        "depends_on_source_ids": ["p0000"]
+      }}
+    ],
+    "omitted_source_ids": ["p0009"]
+  }}
+
+predicate_set_response_repair: |
+  Correct a set-level predicate optimization response that failed structural validation.
+
+  Validation error:
+  {validation_error}
+
+  Original request:
+  {original_prompt}
+
+  Requirements:
+  - Regenerate the complete response in the exact JSON format required by the original request.
+  - Correct the stated validation error without changing the task or using gold annotations.
+  - For candidate/refinement responses, use only available P_raw source ids, account for every source id exactly once, and preserve exactly one answer predicate.
+  - For evaluator responses, return every candidate_id exactly once with valid 0--100 dimension scores, all four mandatory gate diagnostics, and a critique, but no overall score.
+  - Gate diagnostics must use only available P_raw ids and semantic predicate ids from the corresponding candidate.
+  - Return strict JSON only.

@@ -1,0 +1,38 @@
+source_results: outputs/runsF/5.6luna_juai_setpess/AB3_en200/main_results.jsonl
+expected_n: 200
+output_root: experiments/weight_sensitivity/runs
+baseline_weights:
+  importance: 0.20
+  sufficiency: 0.25
+  connectivity: 0.25
+  non_redundancy: 0.15
+  conciseness: 0.15
+profiles:
+  - name: original
+    label: Original
+    weights: [0.20, 0.25, 0.25, 0.15, 0.15]
+  - name: uniform
+    label: Equal weights
+    weights: [0.20, 0.20, 0.20, 0.20, 0.20]
+  - name: reasoning_first
+    label: Reasoning-chain emphasis
+    weights: [0.20, 0.30, 0.30, 0.10, 0.10]
+  - name: compression_first
+    label: Redundancy/conciseness emphasis
+    weights: [0.15, 0.20, 0.20, 0.20, 0.25]
+one_factor_relative_changes: [-0.25, 0.25]
+interpolation_steps: 21
+random_sensitivity:
+  # Independent multiplicative jitter, followed by normalization; not an L1 ball.
+  relative_radii: [0.10, 0.25, 0.50]
+  draws_per_radius: 2000
+  global_draws: 5000
+  global_dirichlet_alpha: 1.0
+grid:
+  # Fix importance=.20; split reasoning mass equally across sufficiency/connectivity.
+  # x=reasoning mass, y=conciseness; non_redundancy=1-importance-x-y.
+  fixed_importance: 0.20
+  step: 0.05
+statistics:
+  bootstrap_samples: 2000
+  seed: 2026

@@ -1,0 +1,14 @@
+{
+  "source_summary": "experiments/reviewer_controls/runs/en_controls/summary.json",
+  "source_summary_hash": "ac0c424212822cd0b0f1cbc99b6a81125e3904931885880dcbea9263122d6507",
+  "recovered_from": "experiments/candidate_controls/runs/en_k40_r3/manifest.json",
+  "reference_n": 10,
+  "combined_generation_target_tokens": 76660.6,
+  "combined_generation_actual_api_tokens": 62556.7,
+  "per_method_total_tokens": {
+    "Candidate_length_matched": 74952.3,
+    "Candidate_unmatched": 74566.9,
+    "R_A_length_matched": 834.7
+  },
+  "basis": "Shared search/refinement prefix counted once, both final variants and direct generation included; judge excluded"
+}

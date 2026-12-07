@@ -1,8 +1,14 @@
 import json
 
+import pytest
+
 from src.codegen.executor import execute_code
 from src.predicates.ast_extractor import ASTPredicateExtractor
-from src.predicates.distiller import distill_predicates
+from src.predicates.distiller import (
+    PredicateDistillationError,
+    _merge_runtime_evidence,
+    distill_predicates,
+)
 from src.predicates.predicate import Predicate
 from src.predicates.runtime_extractor import extract_execution_predicates
 from src.predicates.trace_extractor import TraceExtractor
@@ -23,20 +29,35 @@ def test_distiller_removes_unused_assignment() -> None:
     assert any(p.type == "answer" for p in distilled)
     assert not any("unused" in p.content for p in distilled)
 
-class _SelectionLLM:
-    def __init__(self, selected_ids: list[str]) -> None:
-        self.selected_ids = selected_ids
+class _SemanticLLM:
+    def __init__(self, response: dict | None = None) -> None:
+        self.response = response
 
-    def generate(self, _prompt: str) -> str:
-        return json.dumps({"selected_predicate_ids": self.selected_ids})
+    def generate(self, prompt: str) -> str:
+        if self.response is not None:
+            return json.dumps(self.response)
+        predicates = []
+        for line in prompt.splitlines():
+            if not line.strip().startswith("- id="):
+                continue
+            predicate_id = line.split(";", 1)[0].split("=", 1)[1]
+            predicates.append(
+                {
+                    "claim": line.split("content=", 1)[-1],
+                    "role": "answer" if "type=answer" in line else "bridge",
+                    "source_ids": [predicate_id],
+                    "depends_on_source_ids": [],
+                }
+            )
+        return json.dumps({"semantic_predicates": predicates, "omitted_source_ids": []})
 
 
 class _PromptStub:
-    def format(self, _name: str, **_kwargs: object) -> str:
-        return "predicate distillation prompt"
+    def format(self, _name: str, **kwargs: object) -> str:
+        return str(kwargs.get("predicates") or "predicate distillation prompt")
 
 
-def _distill_selected(code: str, selected_ids: list[str]) -> tuple[list[Predicate], list[Predicate]]:
+def _distill(code: str) -> tuple[list[Predicate], list[Predicate]]:
     execution = execute_code(code)
     assert execution.success
     ast_predicates = ASTPredicateExtractor().extract(code)
@@ -47,8 +68,6 @@ def _distill_selected(code: str, selected_ids: list[str]) -> tuple[list[Predicat
         execution,
         code=code,
         question="test question",
-        llm=_SelectionLLM(selected_ids),
-        prompts=_PromptStub(),
     )
     return raw, distilled
 
@@ -60,27 +79,19 @@ def test_distiller_merges_runtime_value_into_ast_derivation_metadata() -> None:
     runtime_predicates = extract_execution_predicates(execution.trace, start_index=len(ast_predicates))
     ast_result = next(
         item for item in ast_predicates
-        if item.type == "assign" and (item.metadata or {}).get("target") == "result"
+        if item.type == "operation" and (item.metadata or {}).get("target") == "result"
     )
     runtime_result = next(
         item for item in runtime_predicates
         if (item.metadata or {}).get("target") == "result"
     )
 
-    raw, distilled = _distill_selected(code, [ast_result.id, runtime_result.id])
+    raw, distilled = _distill(code)
 
-    assert len(distilled) == 1
-    merged = distilled[0]
-    assert merged.id == ast_result.id
-    assert merged.source == "ast"
-    assert merged.depends_on == ["left", "right"]
-    assert merged.metadata == {
-        "target": "result",
-        "execution_value": True,
-        "execution_event": "after_statement",
-        "execution_event_index": 2,
-        "execution_predicate_id": runtime_result.id,
-    }
+    merged = next(item for item in distilled if ast_result.id in (item.metadata or {}).get("provenance_ids", []))
+    assert merged.source == "distilled"
+    assert (merged.metadata or {}).get("execution_value") is True
+    assert (merged.metadata or {}).get("targets") == ["result"]
     original = next(item for item in raw if item.id == ast_result.id)
     assert original.metadata == {"target": "result"}
 
@@ -96,13 +107,13 @@ def test_distiller_merges_executed_answer_without_losing_dependencies() -> None:
         if (item.metadata or {}).get("target") == "answer"
     )
 
-    _, distilled = _distill_selected(code, [ast_answer.id, runtime_answer.id])
+    _, distilled = _distill(code)
 
-    assert len(distilled) == 1
-    assert distilled[0].type == "answer"
-    assert distilled[0].depends_on == ["conclusion"]
-    assert (distilled[0].metadata or {}).get("execution_value") is True
-    assert (distilled[0].metadata or {}).get("execution_predicate_id") == runtime_answer.id
+    answer = next(item for item in distilled if item.type == "answer")
+    assert ast_answer.id in (answer.metadata or {}).get("provenance_ids", [])
+    assert answer.depends_on
+    assert (answer.metadata or {}).get("execution_value") is True
+    assert (answer.metadata or {}).get("answer_distance") == 0
 
 
 def test_distiller_does_not_merge_same_target_from_different_lines() -> None:
@@ -126,14 +137,100 @@ def test_distiller_does_not_merge_same_target_from_different_lines() -> None:
         depends_on=[],
         metadata={"target": "value", "value": False, "event": "after_statement", "event_index": 1},
     )
-    execution = execute_code("answer = True\n")
-    distilled = distill_predicates(
+    distilled = _merge_runtime_evidence(
         [ast_predicate, runtime_predicate],
-        execution,
-        llm=_SelectionLLM([ast_predicate.id, runtime_predicate.id]),
-        prompts=_PromptStub(),
+        [ast_predicate, runtime_predicate],
     )
 
     assert [item.id for item in distilled] == [ast_predicate.id, runtime_predicate.id]
     assert "execution_value" not in (distilled[0].metadata or {})
 
+
+def test_semantic_distillation_returns_domain_graph_with_provenance() -> None:
+    code = "premise = True\nconclusion = premise\nanswer = conclusion\n"
+    execution = execute_code(code)
+    ast_predicates = ASTPredicateExtractor().extract(code)
+    runtime_predicates = extract_execution_predicates(execution.trace, start_index=len(ast_predicates))
+    distilled = distill_predicates(
+        ast_predicates + runtime_predicates,
+        execution,
+        code=code,
+        question="What follows?",
+        llm=_SemanticLLM(),
+        prompts=_PromptStub(),
+    )
+
+    assert all(predicate.id.startswith("e") for predicate in distilled)
+    assert all(predicate.source == "distilled" for predicate in distilled)
+    assert all((predicate.metadata or {}).get("provenance_ids") for predicate in distilled)
+    assert any(predicate.type == "answer" for predicate in distilled)
+
+
+def test_semantic_distillation_has_no_rule_fallback_after_invalid_llm_response() -> None:
+    code = "premise = True\nanswer = premise\n"
+    execution = execute_code(code)
+    raw = ASTPredicateExtractor().extract(code)
+
+    with pytest.raises(PredicateDistillationError):
+        distill_predicates(
+            raw,
+            execution,
+            code=code,
+            llm=_SemanticLLM({"selected_predicate_ids": [raw[0].id]}),
+            prompts=_PromptStub(),
+        )
+
+class _RetrySemanticLLM:
+    def __init__(self) -> None:
+        self.calls = 0
+        self.invalidated = []
+
+    def generate(self, prompt: str) -> str:
+        self.calls += 1
+        if self.calls == 1:
+            return json.dumps({"semantic_predicates": [], "omitted_source_ids": []})
+        predicates = []
+        for line in prompt.splitlines():
+            if not line.strip().startswith("- id="):
+                continue
+            predicate_id = line.split(";", 1)[0].split("=", 1)[1]
+            predicates.append(
+                {
+                    "claim": line.split("content=", 1)[-1],
+                    "role": "answer" if "type=answer" in line else "bridge",
+                    "source_ids": [predicate_id],
+                    "depends_on_source_ids": [],
+                }
+            )
+        return json.dumps({"semantic_predicates": predicates, "omitted_source_ids": []})
+
+    def invalidate_cache(self, prompt: str) -> None:
+        self.invalidated.append(prompt)
+
+
+class _RetryPromptStub:
+    def format(self, name: str, **kwargs: object) -> str:
+        if name == "predicate_distillation":
+            return str(kwargs["predicates"])
+        return f"{kwargs['original_prompt']}\nValidation error: {kwargs['validation_error']}"
+
+
+def test_semantic_distillation_retries_after_source_validation_failure() -> None:
+    code = "premise = True\nanswer = premise\n"
+    execution = execute_code(code)
+    raw = ASTPredicateExtractor().extract(code)
+    llm = _RetrySemanticLLM()
+
+    distilled = distill_predicates(
+        raw,
+        execution,
+        code=code,
+        question="What follows?",
+        llm=llm,
+        prompts=_RetryPromptStub(),
+        max_retries=1,
+    )
+
+    assert llm.calls == 2
+    assert len(llm.invalidated) == 1
+    assert any(predicate.type == "answer" for predicate in distilled)

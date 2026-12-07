@@ -4,6 +4,7 @@ import re
 from src.datasets.gold_predicates import build_p_gold_from_raw, canonical_gold_predicates
 from src.evaluation.gold_coverage import (
     GoldCoverageJudge,
+    GoldPredicateImportanceAnnotator,
     coverage_row,
     render_gold_coverage_tables,
     summarize_gold_coverage_rows,
@@ -51,6 +52,21 @@ class InvalidCoverageLLM:
     def generate(self, prompt: str, temperature: float = 0.0, max_tokens: int = 2048) -> str:
         self.calls += 1
         return json.dumps({"coverage": {}})
+
+
+class ImportanceLLM:
+    mock = False
+
+    def __init__(self) -> None:
+        self.prompt = ""
+
+    def generate(self, prompt: str, temperature: float = 0.0, max_tokens: int = 2048) -> str:
+        self.prompt = prompt
+        predicate_ids = re.findall(r"(?m)^- id=(g\d+);", prompt)
+        return json.dumps({"weights": {predicate_id: index + 1 for index, predicate_id in enumerate(predicate_ids)}})
+
+    def invalidate_cache(self, prompt: str, temperature: float = 0.0, max_tokens: int = 2048) -> None:
+        return None
 
 
 def test_entailmentbank_canonicalization_resolves_intermediate_references() -> None:
@@ -173,6 +189,43 @@ def test_coverage_summary_and_table() -> None:
     table = render_gold_coverage_tables(summary)
     assert summary["candidate_summaries"]["R_star_final"]["num_evaluated"] == 1
     assert "R_star_final - R_A_direct" in table
+
+
+def test_weighted_coverage_uses_blinded_gold_only_importance_annotation() -> None:
+    p_gold = build_p_gold_from_raw("unit", [
+        {"type": "gold_proof_premise", "metadata": {"source_text": "fact"}},
+        {"type": "gold_proof_inference", "metadata": {"conclusion_text": "derived", "step_index": 1}},
+        {"type": "gold_proof_inference", "metadata": {"conclusion_text": "answer", "step_index": 2}},
+    ], "yes")
+    importance_llm = ImportanceLLM()
+    row = coverage_row(
+        {
+            "id": "weighted",
+            "dataset": "unit",
+            "question": "Task",
+            "P_gold": p_gold,
+            "R_A": "direct explanation marker",
+            "R_star": "final explanation marker",
+        },
+        GoldCoverageJudge(CoverageLLM(), PromptLibrary("configs/prompts.yaml"), {"randomize_order": False, "random_order_repeats": 1}),
+        importance_annotator=GoldPredicateImportanceAnnotator(
+            importance_llm,
+            PromptLibrary("configs/prompts.yaml"),
+            {"importance_weights": {"enabled": True, "max_tokens": 128}},
+        ),
+    )
+    ra = row["candidate_coverage"]["R_A_direct"]
+    rstar = row["candidate_coverage"]["R_star_final"]
+    assert row["P_gold_importance"]["weights"] == {"g0001": 1, "g0002": 2, "g0003": 3}
+    assert ra["weighted_gold_coverage"] == 100.0
+    assert rstar["weighted_gold_coverage"] == 100.0 / 6.0
+    assert ra["critical_predicate_recall"] == 100.0
+    assert rstar["critical_predicate_recall"] == 0.0
+    assert "direct explanation marker" not in importance_llm.prompt
+    assert "final explanation marker" not in importance_llm.prompt
+    summary = summarize_gold_coverage_rows([row], {"bootstrap_samples": 100, "permutation_samples": 100})
+    assert summary["candidate_summaries"]["R_A_direct"]["mean_weighted_gold_coverage"] == 100.0
+    assert summary["weighted_comparison"]["R_star_final_minus_R_A_direct"]["n"] == 1
 
 
 def test_generic_canonicalization_removes_derived_premise_and_rejects_llm_gold() -> None:

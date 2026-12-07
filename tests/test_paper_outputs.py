@@ -89,3 +89,27 @@ def test_paper_summary_tables() -> None:
     assert "P_ess" in table
     assert "Explanation Judge Scores (100-point)" in table
     assert "R_star_final" in table
+
+
+def test_paper_summary_excludes_execution_failures() -> None:
+    successful = {
+        "execution": {"success": True},
+        "raw_predicates": [{}, {}],
+        "essential_predicates": [{}],
+        "predicate_eval": {"P_ess": {"precision": 0.5, "recall": 0.5, "f1": 0.5}},
+        "explanation_eval": {"R_star_final": {"scores": {"clarity": 80, "completeness": 80, "coherence": 80, "faithfulness": 80}}},
+    }
+    failed = {
+        "execution": {"success": False},
+        "statistics_eligible": False,
+        "raw_predicates": [{}, {}, {}, {}],
+        "essential_predicates": [{}, {}, {}],
+        "predicate_eval": {"P_ess": {"precision": 1.0, "recall": 1.0, "f1": 1.0}},
+        "explanation_eval": {"R_star_final": {"scores": {"clarity": 100, "completeness": 100, "coherence": 100, "faithfulness": 100}}},
+    }
+    summary = summarize_paper_run([successful, failed])
+    assert summary["num_instances"] == 1
+    assert summary["num_instances_total"] == 2
+    assert summary["num_instances_skipped"] == 1
+    assert summary["predicates"]["P_ess"]["mean_count"] == 1
+    assert summary["explanations"]["R_star_final"]["mean_scores"]["overall"] == 80

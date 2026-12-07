@@ -13,12 +13,104 @@ from src.llm.prompts import PromptLibrary
 from src.utils.hashing import stable_hash
 
 
-DEFAULT_CANDIDATES = ("R_A_direct", "R_star_final")
+DEFAULT_CANDIDATES = ("R_A_direct", "R_B_code", "R_C_ast", "R_star_final")
 LOGGER = logging.getLogger(__name__)
 
 
 class CoverageResponseError(RuntimeError):
     """Raised when a coverage judge response cannot be used as evidence."""
+
+
+class GoldPredicateImportanceAnnotator:
+    """Assign blinded 1--3 importance weights to dataset-side gold predicates."""
+
+    def __init__(self, llm: LLMClient, prompts: PromptLibrary, config: dict[str, Any] | None = None) -> None:
+        self.llm = llm
+        self.prompts = prompts
+        self.config = config or {}
+        configured = self.config.get("importance_weights") or {}
+        self.settings = configured if isinstance(configured, dict) else {}
+
+    def evaluate(self, question: str, gold_predicates: list[dict[str, Any]]) -> dict[str, Any]:
+        if not bool(self.settings.get("enabled", True)):
+            return self._result("not_evaluated_disabled", {}, [])
+        if not gold_predicates:
+            return self._result("not_evaluated_no_gold_predicates", {}, [])
+
+        gold_text = "\n".join(
+            "- id={id}; kind={kind}; final_answer={final_answer}; proof_step={proof_step}; "
+            "premise_index={premise_index}; marker={marker}; conclusion_id={conclusion_id}; text={text}".format(
+                id=predicate["id"],
+                kind=(predicate.get("metadata") or {}).get("p_gold_kind", predicate.get("kind", "unknown")),
+                final_answer=bool((predicate.get("metadata") or {}).get("is_final_answer", predicate.get("is_final_answer", False))),
+                proof_step=(predicate.get("metadata") or {}).get("step_index", ""),
+                premise_index=(predicate.get("metadata") or {}).get("premise_index", ""),
+                marker=(predicate.get("metadata") or {}).get("marker", ""),
+                conclusion_id=(predicate.get("metadata") or {}).get("conclusion_id", ""),
+                text=predicate.get("content", predicate.get("text", "")),
+            )
+            for predicate in gold_predicates
+        )
+        prompt = self.prompts.format(
+            "gold_predicate_importance",
+            question=question,
+            gold_predicates=gold_text,
+        )
+        max_tokens = max(1, int(self.settings.get("max_tokens", 1024)))
+        max_attempts = max(1, int(self.settings.get("max_retries", 2)) + 1)
+        last_error = "unknown importance annotation error"
+        for attempt in range(max_attempts):
+            try:
+                text = self.llm.generate(prompt, temperature=0.0, max_tokens=max_tokens)
+                weights = self._validate_response(text, gold_predicates)
+                return self._result("ok", weights, [])
+            except EmptyLLMResponseError as exc:
+                last_error = f"{type(exc).__name__}: {exc}"
+                break
+            except Exception as exc:
+                last_error = f"{type(exc).__name__}: {exc}"
+                if hasattr(self.llm, "invalidate_cache"):
+                    self.llm.invalidate_cache(prompt, temperature=0.0, max_tokens=max_tokens)
+                if attempt + 1 < max_attempts:
+                    LOGGER.warning(
+                        "Gold predicate importance annotator retry %d/%d after %s",
+                        attempt + 1,
+                        max_attempts - 1,
+                        last_error,
+                    )
+        return self._result("invalid", {}, [{"error": f"importance annotation failed after {max_attempts} attempts: {last_error}"}])
+
+    def _validate_response(self, text: str, gold_predicates: list[dict[str, Any]]) -> dict[str, int]:
+        if not text.strip():
+            raise CoverageResponseError("empty response")
+        try:
+            raw = json.loads(text)
+        except json.JSONDecodeError as exc:
+            raise CoverageResponseError(f"invalid JSON: {exc.msg}") from exc
+        weights = raw.get("weights") if isinstance(raw, dict) else None
+        if not isinstance(weights, dict):
+            raise CoverageResponseError("response must contain a weights object")
+        expected_ids = [str(predicate["id"]) for predicate in gold_predicates]
+        if set(weights) != set(expected_ids):
+            missing = sorted(set(expected_ids) - set(weights))
+            extra = sorted(set(weights) - set(expected_ids))
+            raise CoverageResponseError(f"weight keys mismatch; missing={missing}; extra={extra}")
+        normalized: dict[str, int] = {}
+        for predicate_id in expected_ids:
+            weight = weights[predicate_id]
+            if isinstance(weight, bool) or not isinstance(weight, int) or weight not in {1, 2, 3}:
+                raise CoverageResponseError(f"weights[{predicate_id}] must be one of 1, 2, or 3")
+            normalized[predicate_id] = weight
+        return normalized
+
+    @staticmethod
+    def _result(status: str, weights: dict[str, int], errors: list[dict[str, str]]) -> dict[str, Any]:
+        return {
+            "status": status,
+            "weights": weights,
+            "annotator_input": "task_and_dataset_gold_predicates_only",
+            "errors": errors,
+        }
 
 
 class GoldCoverageJudge:
@@ -217,7 +309,12 @@ class GoldCoverageJudge:
 
 
 
-def coverage_row(row: dict[str, Any], judge: GoldCoverageJudge, config: dict[str, Any] | None = None) -> dict[str, Any]:
+def coverage_row(
+    row: dict[str, Any],
+    judge: GoldCoverageJudge,
+    config: dict[str, Any] | None = None,
+    importance_annotator: GoldPredicateImportanceAnnotator | None = None,
+) -> dict[str, Any]:
     config = config or {}
     if "P_gold" not in row or not is_canonical_p_gold(row.get("P_gold")):
         raise ValueError(
@@ -229,15 +326,58 @@ def coverage_row(row: dict[str, Any], judge: GoldCoverageJudge, config: dict[str
         predicates,
         {
             "R_A_direct": str(row.get("R_A") or ""),
+            "R_B_code": str(row.get("R_B") or ""),
+            "R_C_ast": str(row.get("R_C") or ""),
             "R_star_final": str(row.get("R_star") or ""),
         },
     )
-    return {
+    result = {
         "id": row.get("id"),
         "dataset": row.get("dataset"),
         "p_gold_source": p_gold_source(row.get("P_gold") or []),
         **evaluated,
     }
+    return attach_importance_to_coverage(result, str(row.get("question") or ""), predicates, importance_annotator)
+
+
+def attach_importance_to_coverage(
+    coverage: dict[str, Any],
+    question: str,
+    gold_predicates: list[dict[str, Any]],
+    importance_annotator: GoldPredicateImportanceAnnotator | None,
+) -> dict[str, Any]:
+    """Apply importance weights only after anonymous coverage matching is complete."""
+    if importance_annotator is None:
+        return coverage
+    annotation = importance_annotator.evaluate(question, gold_predicates)
+    return attach_importance_annotation_to_coverage(coverage, annotation)
+
+
+def attach_importance_annotation_to_coverage(
+    coverage: dict[str, Any],
+    annotation: dict[str, Any],
+) -> dict[str, Any]:
+    """Attach a persisted blinded importance annotation to any candidate panel."""
+    coverage["P_gold_importance"] = annotation
+    weights = annotation.get("weights") or {}
+    annotation_valid = annotation.get("status") == "ok"
+    for item in (coverage.get("candidate_coverage") or {}).values():
+        _attach_weighted_metrics(item, weights if annotation_valid else {})
+    return coverage
+
+
+def coverage_has_importance_annotation(coverage: dict[str, Any] | None) -> bool:
+    annotation = (coverage or {}).get("P_gold_importance")
+    return isinstance(annotation, dict) and annotation.get("status") in {
+        "ok",
+        "not_evaluated_disabled",
+        "not_evaluated_no_gold_predicates",
+    }
+
+
+def coverage_has_all_candidates(coverage: dict[str, Any] | None) -> bool:
+    candidates = (coverage or {}).get("candidate_coverage") or {}
+    return all(label in candidates for label in DEFAULT_CANDIDATES)
 
 
 def summarize_gold_coverage_rows(rows: list[dict[str, Any]], config: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -254,35 +394,37 @@ def summarize_gold_coverage_rows(rows: list[dict[str, Any]], config: dict[str, A
         summaries[label] = {
             "mean_gold_coverage": _mean_numeric(valid, "gold_coverage"),
             "mean_coverage_per_100_words": _mean_numeric(valid, "coverage_per_100_words"),
+            "mean_weighted_gold_coverage": _mean_numeric(valid, "weighted_gold_coverage"),
+            "mean_weighted_coverage_per_100_words": _mean_numeric(valid, "weighted_coverage_per_100_words"),
+            "mean_critical_predicate_recall": _mean_numeric(valid, "critical_predicate_recall"),
             "mean_word_count": _mean_numeric(valid, "word_count"),
             "num_evaluated": len(valid),
+            "num_weighted_evaluated": len([item for item in valid if isinstance(item.get("weighted_gold_coverage"), (int, float))]),
             "num_invalid": len(items) - len(valid),
         }
 
-    paired = []
-    for row in rows:
-        candidates = row.get("candidate_coverage") or {}
-        ra = candidates.get("R_A_direct") or {}
-        rstar = candidates.get("R_star_final") or {}
-        if (
-            bool(ra.get("evaluation_valid", True))
-            and bool(rstar.get("evaluation_valid", True))
-            and int(ra.get("gold_predicate_count", 0)) > 0
-            and int(rstar.get("gold_predicate_count", 0)) > 0
-        ):
-            paired.append(float(rstar["gold_coverage"]) - float(ra["gold_coverage"]))
-    comparison = _paired_comparison(
-        paired,
-        bootstrap_samples=int(config.get("bootstrap_samples", 2000)),
-        permutation_samples=int(config.get("permutation_samples", 5000)),
-        seed=int(config.get("random_order_seed", 2026)),
-    )
+    baselines = tuple(label for label in DEFAULT_CANDIDATES if label != "R_star_final")
+    comparison = {
+        _comparison_key(label): _coverage_comparison(rows, "gold_coverage", config, label)
+        for label in baselines
+    }
+    weighted_comparison = {
+        _comparison_key(label): _coverage_comparison(rows, "weighted_gold_coverage", config, label)
+        for label in baselines
+    }
+    critical_comparison = {
+        _comparison_key(label): _coverage_comparison(rows, "critical_predicate_recall", config, label)
+        for label in baselines
+    }
+    ra_comparison = comparison.get(_comparison_key("R_A_direct"), {})
     return {
         "num_rows": len(rows),
-        "num_rows_with_gold_predicates": len(paired),
-        "num_invalid_rows": len(rows) - len(paired),
+        "num_rows_with_gold_predicates": ra_comparison.get("n", 0),
+        "num_invalid_rows": len(rows) - ra_comparison.get("n", 0),
         "candidate_summaries": summaries,
-        "comparison": {"R_star_final_minus_R_A_direct": comparison},
+        "comparison": comparison,
+        "weighted_comparison": weighted_comparison,
+        "critical_comparison": critical_comparison,
     }
 
 
@@ -291,40 +433,55 @@ def render_gold_coverage_tables(summary: dict[str, Any]) -> str:
     lines = [
         "# Gold Predicate Coverage",
         "",
-        "Gold predicates are derived only from dataset-side annotations. The score uses the complete persisted P_gold, including the final answer predicate, and is judged from anonymous explanation pairs.",
+        "Gold predicates are derived only from dataset-side annotations. Raw coverage is judged from anonymous explanation panels. Importance weights are assigned separately from task context and P_gold only, before coverage metrics are aggregated.",
         "",
-        "| explanation | gold predicate coverage | coverage / 100 words | mean words | valid n | invalid n |",
-        "|---|---:|---:|---:|---:|---:|",
+        "| explanation | raw coverage | weighted coverage | critical recall | raw / 100 words | weighted / 100 words | mean words | raw n | weighted n | invalid n |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
-    for label in ("R_A_direct", "R_star_final"):
+    for label in DEFAULT_CANDIDATES:
         item = candidates.get(label) or {}
         lines.append(
-            "| {label} | {coverage} | {density} | {words} | {n} | {invalid} |".format(
+            "| {label} | {coverage} | {weighted} | {critical} | {density} | {weighted_density} | {words} | {n} | {weighted_n} | {invalid} |".format(
                 label=label,
                 coverage=_format_number(item.get("mean_gold_coverage")),
+                weighted=_format_number(item.get("mean_weighted_gold_coverage")),
+                critical=_format_number(item.get("mean_critical_predicate_recall")),
                 density=_format_number(item.get("mean_coverage_per_100_words")),
+                weighted_density=_format_number(item.get("mean_weighted_coverage_per_100_words")),
                 words=_format_number(item.get("mean_word_count")),
                 n=item.get("num_evaluated", 0),
+                weighted_n=item.get("num_weighted_evaluated", 0),
                 invalid=item.get("num_invalid", 0),
             )
         )
-    comparison = ((summary.get("comparison") or {}).get("R_star_final_minus_R_A_direct") or {})
-    ci = comparison.get("bootstrap_95_ci") or [None, None]
+    comparison_groups = (
+        ("raw coverage", summary.get("comparison") or {}),
+        ("weighted coverage", summary.get("weighted_comparison") or {}),
+        ("critical predicate recall", summary.get("critical_comparison") or {}),
+    )
     lines.extend(
         [
             "",
-            "| comparison | mean delta | bootstrap 95% CI | paired randomization p | n |",
-            "|---|---:|---:|---:|---:|",
-            "| R_star_final - R_A_direct | {delta} | [{low}, {high}] | {pvalue} | {n} |".format(
-                delta=_format_number(comparison.get("mean_delta")),
-                low=_format_number(ci[0]),
-                high=_format_number(ci[1]),
-                pvalue=_format_number(comparison.get("paired_randomization_p")),
-                n=comparison.get("n", 0),
-            ),
-            "",
+            "| metric | comparison | mean delta | bootstrap 95% CI | paired randomization p | n |",
+            "|---|---|---:|---:|---:|---:|",
         ]
     )
+    for metric, comparisons in comparison_groups:
+        for baseline in ("R_A_direct", "R_B_code", "R_C_ast"):
+            comparison = comparisons.get(_comparison_key(baseline), {})
+            ci = comparison.get("bootstrap_95_ci") or [None, None]
+            lines.append(
+                "| {metric} | R_star_final - {baseline} | {delta} | [{low}, {high}] | {pvalue} | {n} |".format(
+                    metric=metric,
+                    baseline=baseline,
+                    delta=_format_number(comparison.get("mean_delta")),
+                    low=_format_number(ci[0]),
+                    high=_format_number(ci[1]),
+                    pvalue=_format_number(comparison.get("paired_randomization_p")),
+                    n=comparison.get("n", 0),
+                )
+            )
+    lines.append("")
     return "\n".join(lines)
 
 
@@ -356,6 +513,70 @@ def _coverage_item(
         "judge_passes": passes,
         "evaluation_valid": evaluation_valid,
     }
+
+
+def _attach_weighted_metrics(item: dict[str, Any], weights: dict[str, int]) -> None:
+    covered_ids = set(str(predicate_id) for predicate_id in (item.get("covered_predicate_ids") or []))
+    total = int(item.get("gold_predicate_count", 0))
+    evaluation_valid = bool(item.get("evaluation_valid", True))
+    if not weights or len(weights) != total:
+        item.update(
+            {
+                "weighted_covered_count": None,
+                "weighted_gold_predicate_total": None,
+                "weighted_gold_coverage": None,
+                "weighted_coverage_per_100_words": None,
+                "critical_predicate_count": None,
+                "critical_covered_count": None,
+                "critical_covered_predicate_ids": [],
+                "critical_predicate_recall": None,
+            }
+        )
+        return
+    weighted_total = sum(weights.values())
+    weighted_covered = sum(weight for predicate_id, weight in weights.items() if predicate_id in covered_ids)
+    critical_ids = [predicate_id for predicate_id, weight in weights.items() if weight == 3]
+    critical_covered = [predicate_id for predicate_id in critical_ids if predicate_id in covered_ids]
+    words = int(item.get("word_count", 0))
+    item.update(
+        {
+            "weighted_covered_count": weighted_covered if evaluation_valid else 0,
+            "weighted_gold_predicate_total": weighted_total,
+            "weighted_gold_coverage": 100.0 * weighted_covered / weighted_total if evaluation_valid and weighted_total else None,
+            "weighted_coverage_per_100_words": 100.0 * weighted_covered / words if evaluation_valid and words else None,
+            "critical_predicate_count": len(critical_ids),
+            "critical_covered_count": len(critical_covered) if evaluation_valid else 0,
+            "critical_covered_predicate_ids": critical_covered if evaluation_valid else [],
+            "critical_predicate_recall": 100.0 * len(critical_covered) / len(critical_ids) if evaluation_valid and critical_ids else None,
+        }
+    )
+
+
+def _comparison_key(baseline_label: str) -> str:
+    return f"R_star_final_minus_{baseline_label}"
+
+
+def _coverage_comparison(rows: list[dict[str, Any]], metric: str, config: dict[str, Any], baseline_label: str) -> dict[str, Any]:
+    paired = []
+    for row in rows:
+        candidates = row.get("candidate_coverage") or {}
+        baseline = candidates.get(baseline_label) or {}
+        rstar = candidates.get("R_star_final") or {}
+        if (
+            bool(baseline.get("evaluation_valid", True))
+            and bool(rstar.get("evaluation_valid", True))
+            and int(baseline.get("gold_predicate_count", 0)) > 0
+            and int(rstar.get("gold_predicate_count", 0)) > 0
+            and isinstance(baseline.get(metric), (int, float))
+            and isinstance(rstar.get(metric), (int, float))
+        ):
+            paired.append(float(rstar[metric]) - float(baseline[metric]))
+    return _paired_comparison(
+        paired,
+        bootstrap_samples=int(config.get("bootstrap_samples", 2000)),
+        permutation_samples=int(config.get("permutation_samples", 5000)),
+        seed=int(config.get("random_order_seed", 2026)),
+    )
 
 
 def _paired_comparison(values: list[float], bootstrap_samples: int, permutation_samples: int, seed: int) -> dict[str, Any]:

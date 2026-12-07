@@ -1,0 +1,68 @@
+dataset: entailmentbank
+limit: 100
+experiment: main
+mock_llm: false
+skip_ablation: true
+output_dir: outputs/runsF/cross_models_100_juai
+
+execution:
+  timeout_seconds: 3
+  code_repair_retries: 0
+
+predicate_distillation:
+  strategy: set_level_best_of_k
+  max_retries: 1
+  set_level:
+    prompt_path: configs/prompts_pess_set_level.yaml
+    perspective_prompts:
+      - predicate_set_candidate_reasoning_coverage_first
+      - predicate_set_candidate_bridge_preserving
+      - predicate_set_candidate_minimality_first
+    evaluator_repeats: 2
+    evaluator_seed: 2026
+    weights:
+      importance: 0.20
+      sufficiency: 0.25
+      connectivity: 0.25
+      non_redundancy: 0.15
+      conciseness: 0.15
+
+llm:
+  model: claude-sonnet-5
+  base_url: https://cdn.juaiapi.com/v1
+  temperature: 0.0
+  max_tokens: 8192
+  empty_response_retries: 2
+  request_timeout_seconds: 180
+  transport_retries: 2
+  retry_backoff_seconds: 1.0
+  cache_dir: outputs/cacheF/claude-sonnet-5_juai
+
+judge:
+  # Fixed order is used when randomize_order is false. Labels are anonymized before being sent to the LLM judge.
+  explanation_order:
+    - R_star_final
+    - R_A_direct
+    - R_B_code
+    - R_C_ast
+  # When true, explanations are judged in deterministic shuffled orders and scores are averaged.
+  randomize_order: true
+  random_order_repeats: 1
+  random_order_seed: 2026
+
+gold_coverage:
+  # Gold predicates come only from dataset-side gold annotations, including the final answer predicate.
+  # Candidates are anonymized; each repeat has a deterministic shuffled order and predicate coverage uses majority vote.
+  randomize_order: true
+  random_order_repeats: 1
+  random_order_seed: 2026
+  max_tokens: 8192
+  max_retries: 0
+  # This blinded annotator sees only Task + P_gold, never code, predicates, or generated explanations.
+  importance_weights:
+    enabled: true
+    max_tokens: 8192
+    max_retries: 0
+  require_all_passes: true
+  bootstrap_samples: 2000
+  permutation_samples: 5000

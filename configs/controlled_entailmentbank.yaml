@@ -1,0 +1,39 @@
+source_run: outputs/runsF/5.6luna_juai_setpess/AB3_en200
+output_dir: outputs/controlled
+run_name: entailmentbank_selected_vs_specification
+conditions:
+  - selected
+  - specification
+  - no_source
+
+prompt_path: configs/prompts.yaml
+controlled_prompt_path: configs/prompts_controlled_source.yaml
+mock_llm: false
+
+llm:
+  model: gpt-5.6-luna
+  base_url: https://api.openai.com/v1
+  temperature: 0.0
+  max_tokens: 8192
+  empty_response_retries: 2
+  request_timeout_seconds: 180
+  transport_retries: 2
+  retry_backoff_seconds: 1.0
+  cache_dir: outputs/cacheF/5.6luna_openai_controlled
+
+judge:
+  randomize_order: true
+  random_order_repeats: 1
+  random_order_seed: 2026
+  bootstrap_samples: 2000
+  permutation_samples: 5000
+
+gold_coverage:
+  randomize_order: true
+  random_order_repeats: 1
+  random_order_seed: 2026
+  max_tokens: 8192
+  max_retries: 0
+  require_all_passes: true
+  bootstrap_samples: 2000
+  permutation_samples: 5000

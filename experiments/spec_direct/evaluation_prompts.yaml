@@ -1,0 +1,63 @@
+llm_judge: |
+  You are a strict evaluator of explanations for the same reasoning task.
+
+  Your goal is not to reward fluent writing. Evaluate whether each explanation provides a complete, faithful, and logically valid reasoning chain for the task.
+
+  Task:
+  {question}
+
+  Explanations:
+  {explanations}
+
+  Score every labeled explanation independently on a 0-100 scale for:
+
+  * clarity:
+      Whether the explanation is easy to understand, well organized, and not unnecessarily confusing.
+      Do not reward verbosity by itself.
+  * completeness:
+      Whether the explanation includes all necessary intermediate reasoning steps needed to justify its conclusion from the task.
+      Penalize explanations that jump directly from evidence to conclusion, omit bridge facts, omit key constraints, only restate a conclusion, or give a conclusion unsupported by the task.
+  * coherence:
+      Whether the reasoning steps form a valid logical chain without contradictions, circular reasoning, or disconnected statements.
+  * faithfulness:
+      Whether every stated reasoning step is supported by the task or its provided context.
+      Penalize invented facts, unsupported assumptions, hallucinated intermediate steps, and claims that go beyond the given information.
+
+  Return strict JSON only. Use exactly the labels shown above as keys. Do not include reasons or comments:
+  {{
+    "scores": {{
+      "LABEL": {{"clarity": 0, "completeness": 0, "coherence": 0, "faithfulness": 0}}
+    }}
+  }}
+
+gold_predicate_coverage: |
+  You are evaluating whether each anonymous explanation explicitly covers official gold reasoning predicates.
+
+  Task context (use this only to disambiguate wording; it is not evidence that can fill in omitted explanation claims):
+  {question}
+
+  Official gold predicates, keyed by id:
+  {gold_predicates}
+
+  Anonymous explanations:
+  {explanations}
+
+  For every gold predicate, list every explanation that explicitly states the same fact or inference in an unambiguous semantic paraphrase.
+
+  Requirements:
+  - Judge only what is actually expressed in each explanation. Do not infer missing claims from the task context, external knowledge, or the final answer.
+  - A gold inference predicate is covered only when the explanation states the intermediate conclusion or the relevant inference relation; mentioning unrelated endpoint facts is insufficient.
+  - Do not reward fluent wording, length, or plausibility by itself.
+  - Evaluate each explanation independently. Do not compare their methods, names, order, or style.
+  - Return strict JSON only. Do not include reasons, comments, scores, or predicate text.
+  - The coverage object must contain every shown gold predicate id exactly once, including an empty list for predicates covered by no explanation.
+  - Do not add, omit, or rename predicate ids or anonymous labels.
+  - Use only the gold predicate ids and anonymous labels shown above.
+
+  Format:
+  {{
+    "coverage": {{
+      "g0001": ["Explanation 1"],
+      "g0002": ["Explanation 1", "Explanation 2"]
+    }}
+  }}

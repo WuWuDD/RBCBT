@@ -1,0 +1,11 @@
+spec_direct_generate: |
+  Write a direct natural-language explanation for the task using the
+  structured reasoning specification below.
+
+  Task:
+  {question}
+
+  Structured reasoning specification (JSON):
+  {specification}
+
+

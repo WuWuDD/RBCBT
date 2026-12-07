@@ -1,4 +1,5 @@
 import json
+import urllib.error
 
 import pytest
 
@@ -82,3 +83,27 @@ def test_empty_api_response_is_not_cached(tmp_path) -> None:
     with pytest.raises(RuntimeError, match="empty response"):
         client.generate("prompt", temperature=0.0, max_tokens=32)
     assert not cache_path.exists()
+
+def test_transient_transport_failure_is_retried(monkeypatch, tmp_path) -> None:
+    class _Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def read(self) -> bytes:
+            return json.dumps({"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}]}).encode()
+
+    timeouts = []
+
+    def fake_urlopen(_request, timeout):
+        timeouts.append(timeout)
+        if len(timeouts) == 1:
+            raise urllib.error.URLError("temporary")
+        return _Response()
+
+    monkeypatch.setattr("src.llm.client.urllib.request.urlopen", fake_urlopen)
+    client = LLMClient(model="unit-model", api_key="key", cache_dir=tmp_path, mock=False, request_timeout_seconds=180, transport_retries=1, retry_backoff_seconds=0)
+    assert client._api_generate("prompt", 0.0, 32) == "ok"
+    assert timeouts == [180.0, 180.0]

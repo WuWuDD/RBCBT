@@ -7,12 +7,20 @@ output_dir: outputs/runsF/5.6terra
 
 execution:
   timeout_seconds: 3
+  code_repair_retries: 0
+
+predicate_distillation:
+  max_retries: 1
 
 llm:
   model: gpt-5.6-terra
   base_url: https://api.openai.com/v1
   temperature: 0.0
   max_tokens: 2048
+  empty_response_retries: 2
+  request_timeout_seconds: 180
+  transport_retries: 2
+  retry_backoff_seconds: 1.0
   cache_dir: outputs/cacheF/5.6terra
 
 judge:
@@ -35,6 +43,11 @@ gold_coverage:
   random_order_seed: 2026
   max_tokens: 4096
   max_retries: 2
+  # This blinded annotator sees only Task + P_gold, never code, predicates, or generated explanations.
+  importance_weights:
+    enabled: true
+    max_tokens: 1024
+    max_retries: 2
   require_all_passes: true
   bootstrap_samples: 2000
   permutation_samples: 5000

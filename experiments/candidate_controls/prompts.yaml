@@ -1,0 +1,71 @@
+self_refine_initial: |
+  Answer the task and give an explanation.
+
+  Task:
+  {question}
+
+  Return JSON:
+  {{"answer": "...", "explanation": "..."}}
+
+self_refine_feedback: |
+  Give brief comments on the proposed solution.
+
+  Task:
+  {question}
+
+  Proposed solution:
+  {current}
+
+  Return JSON:
+  {{"issues": ["..."], "feedback": "..."}}
+
+self_refine_revise: |
+  Make a small update to the proposed solution using the feedback.
+
+  Task:
+  {question}
+
+  Proposed solution:
+  {current}
+
+  Feedback:
+  {feedback}
+
+  Return JSON:
+  {{"answer": "...", "explanation": "..."}}
+
+final_unconstrained: |
+  Return the current solution as the final answer and explanation.
+
+  Return JSON only:
+  {{"answer": "...", "explanation": "..."}}
+
+  Task:
+  {question}
+
+  Current solution:
+  {current}
+
+final_length_matched: |
+  Return the current solution as the final answer and explanation.
+
+  Keep the explanation roughly around the requested length.
+
+  Return JSON only:
+  {{"answer": "...", "explanation": "..."}}
+
+  Task:
+  {question}
+
+  Current solution:
+  {current}
+
+  Requested length: {target_words} words
+
+R_A_length_matched: |
+  Give an explanation for the task.
+
+  Task:
+  {question}
+
+  Target {target_words} words in the explanation.
